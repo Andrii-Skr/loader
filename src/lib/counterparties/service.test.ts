@@ -1,3 +1,4 @@
+import { Prisma } from "@/generated/prisma/client";
 import type { ParsedVatInvoice } from "@/lib/pdf/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
@@ -177,7 +178,7 @@ describe("counterparty resolution", () => {
     });
     expect(result.recipient.taxId).toBe(recipient.taxId);
     expect(state.db.recipient.update).toHaveBeenCalledWith({
-      where: { id: 5 },
+      where: { id: 5, taxId: "name:legacy", kpp: null },
       data: { taxId: recipient.taxId, kpp: null },
     });
   });
@@ -196,5 +197,219 @@ describe("counterparty resolution", () => {
         recipient: { mode: "existing", id: 5 },
       }),
     ).rejects.toThrow("aliasConflict");
+  });
+});
+
+it("can confirm a scanned seller with a tax ID but no printed name without creating an empty alias", async () => {
+  const parsed = invoice("", recipient.name);
+  parsed.supplier.taxId = null;
+  const result = await resolveCounterparties(parsed, "UA", {
+    supplier: { mode: "existing", id: 1 },
+  });
+  expect(result.supplier).toEqual(supplier);
+  expect(state.db.supplierAlias.upsert).not.toHaveBeenCalled();
+});
+
+describe("corrupted Russian tax identifiers", () => {
+  const validSupplier = { ...supplier, taxId: "2630034789" };
+  const scannedInvoice = () => {
+    const parsed = invoice("OCR supplier", recipient.name);
+    parsed.supplier.taxId = "2630034788";
+    parsed.reviewRequired = true;
+    return parsed;
+  };
+
+  beforeEach(() => {
+    state.db.supplier.findMany.mockResolvedValue([validSupplier]);
+    state.db.supplier.findUnique.mockResolvedValue(validSupplier);
+  });
+
+  it("offers the correct existing card instead of filtering it as a tax conflict", async () => {
+    const error = await resolveCounterparties(scannedInvoice(), "RU").catch((failure) => failure);
+    expect(error).toBeInstanceOf(PartySelectionRequired);
+    expect(error.questions).toEqual([
+      expect.objectContaining({
+        role: "supplier",
+        sourceTaxId: null,
+        options: [validSupplier],
+      }),
+    ]);
+    expect(state.db.supplier.upsert).not.toHaveBeenCalled();
+    expect(state.db.supplier.update).not.toHaveBeenCalled();
+  });
+
+  it("accepts an explicit correct card without changing its tax identity", async () => {
+    const result = await resolveCounterparties(scannedInvoice(), "RU", {
+      supplier: { mode: "existing", id: validSupplier.id },
+    });
+    expect(result.supplier).toEqual(validSupplier);
+    expect(state.db.supplier.update).not.toHaveBeenCalled();
+    expect(state.db.supplier.upsert).not.toHaveBeenCalled();
+    expect(state.db.supplierAlias.upsert).toHaveBeenCalledOnce();
+  });
+
+  it("creates a name-only card after confirmation instead of persisting the OCR-corrupted INN", async () => {
+    const result = await resolveCounterparties(scannedInvoice(), "RU", {
+      supplier: { mode: "create", name: "New canonical supplier" },
+    });
+    expect(result.supplier.taxId).toMatch(/^name:[0-9a-f]{24}$/u);
+    expect(state.db.supplier.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { taxId: result.supplier.taxId },
+        create: expect.objectContaining({ taxId: result.supplier.taxId }),
+      }),
+    );
+  });
+
+  it("never upgrades a selected name-only recipient with a corrupted INN", async () => {
+    const parsed = scannedInvoice();
+    parsed.supplier = { name: validSupplier.name, taxId: validSupplier.taxId, kpp: null };
+    parsed.recipient = { name: "OCR recipient", taxId: "2630034788", kpp: null };
+    const synthetic = { ...recipient, taxId: "name:recipient" };
+    state.db.recipient.findMany.mockResolvedValue([synthetic]);
+    state.db.recipient.findUnique.mockResolvedValue(synthetic);
+    const result = await resolveCounterparties(parsed, "RU", {
+      recipient: { mode: "existing", id: synthetic.id },
+    });
+    expect(result.recipient.taxId).toBe("name:recipient");
+    expect(state.db.recipient.update).not.toHaveBeenCalled();
+  });
+
+  it("continues rejecting a conflicting valid Russian identity", async () => {
+    const parsed = scannedInvoice();
+    parsed.supplier.taxId = "7707083893";
+    await expect(
+      resolveCounterparties(parsed, "RU", {
+        supplier: { mode: "existing", id: validSupplier.id },
+      }),
+    ).rejects.toThrow("taxConflict");
+    expect(state.db.supplierAlias.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("legacy Russian cards without a branch", () => {
+  const inn = "1111111117";
+  const kpp = "111101001";
+  const branch = `${inn}/${kpp}`;
+  const legacy = { ...supplier, taxId: inn, kpp: null };
+  const printed = (printedKpp: string | null = kpp) => {
+    const parsed = invoice("Название из OCR", recipient.name);
+    parsed.supplier = { name: parsed.supplier.name, taxId: inn, kpp: printedKpp };
+    return parsed;
+  };
+
+  beforeEach(() => {
+    state.db.supplier.findMany.mockResolvedValue([legacy]);
+    state.db.supplier.findUnique.mockResolvedValue(legacy);
+  });
+
+  it("offers the same-INN card for confirmation and excludes conflicting identities", async () => {
+    const synthetic = { ...legacy, id: 4, taxId: "name:legacy", name: "Название из OCR" };
+    state.db.supplier.findMany.mockResolvedValue([
+      synthetic,
+      legacy,
+      { ...legacy, id: 2, taxId: `${inn}/111102001` },
+      { ...legacy, id: 3, taxId: "2222222223" },
+    ]);
+    const error = await resolveCounterparties(printed(), "RU").catch((failure) => failure);
+    expect(error).toBeInstanceOf(PartySelectionRequired);
+    expect(error.questions).toEqual([
+      expect.objectContaining({
+        role: "supplier",
+        sourceTaxId: branch,
+        options: [legacy, synthetic],
+      }),
+    ]);
+    expect(state.db.supplier.update).not.toHaveBeenCalled();
+  });
+
+  it("upgrades the explicitly selected card in place and moves its recipient alias scopes", async () => {
+    state.db.recipientAlias.findMany.mockResolvedValue([
+      { id: 15, contour: "RU", rawName: "Отделение демо", recipientId: recipient.id },
+    ]);
+    const result = await resolveCounterparties(printed(), "RU", {
+      supplier: { mode: "existing", id: legacy.id },
+    });
+    expect(result.supplier).toEqual({ ...legacy, taxId: branch, kpp });
+    expect(state.db.supplier.update).toHaveBeenCalledWith({
+      where: { id: legacy.id, taxId: inn, kpp: null },
+      data: { taxId: branch, kpp },
+    });
+    expect(state.db.supplier.upsert).not.toHaveBeenCalled();
+    expect(state.db.recipientAlias.findMany).toHaveBeenCalledWith({
+      where: { sourceSupplierTaxId: inn },
+    });
+    expect(state.db.recipientAlias.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ sourceSupplierTaxId: branch, recipientId: recipient.id }),
+      }),
+    );
+    expect(state.db.recipientAlias.delete).toHaveBeenCalledWith({ where: { id: 15 } });
+  });
+
+  it("allows a bare printed INN to select a stored branch without altering it", async () => {
+    const stored = { ...legacy, taxId: branch, kpp };
+    const other = { ...legacy, id: 2, taxId: `${inn}/111102001`, kpp: "111102001" };
+    state.db.supplier.findMany.mockResolvedValue([stored, other]);
+    state.db.supplier.findUnique.mockResolvedValue(other);
+    const error = await resolveCounterparties(printed(null), "RU").catch((failure) => failure);
+    expect(error).toBeInstanceOf(PartySelectionRequired);
+    expect(error.questions[0].options).toEqual([stored, other]);
+    expect(
+      (
+        await resolveCounterparties(printed(null), "RU", {
+          supplier: { mode: "existing", id: other.id },
+        })
+      ).supplier,
+    ).toEqual(other);
+    expect(state.db.supplier.update).not.toHaveBeenCalled();
+  });
+
+  it("promotes a confirmed bare key with the same separately stored KPP", async () => {
+    const stored = { ...legacy, kpp };
+    state.db.supplier.findMany.mockResolvedValue([stored]);
+    state.db.supplier.findUnique.mockResolvedValue(stored);
+    const result = await resolveCounterparties(printed(), "RU", {
+      supplier: { mode: "existing", id: stored.id },
+    });
+    expect(result.supplier).toEqual({ ...stored, taxId: branch });
+    expect(state.db.supplier.update).toHaveBeenCalledWith({
+      where: { id: stored.id, taxId: inn, kpp },
+      data: { taxId: branch, kpp },
+    });
+  });
+
+  it.each([
+    { taxId: "2222222223", kpp: null },
+    { taxId: `${inn}/111102001`, kpp: null },
+    { taxId: inn, kpp: "111102001" },
+  ])(
+    "rejects conflicting explicit selection even if the card changed after listing",
+    async (identity) => {
+      state.db.supplier.findUnique.mockResolvedValue({ ...legacy, ...identity });
+      await expect(
+        resolveCounterparties(printed(), "RU", {
+          supplier: { mode: "existing", id: legacy.id },
+        }),
+      ).rejects.toThrow("taxConflict");
+      expect(state.db.supplier.update).not.toHaveBeenCalled();
+      expect(state.db.supplierAlias.upsert).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects a branch upgrade if the prior identity changed before the write", async () => {
+    state.db.supplier.update.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError("No row matching prior identity", {
+        code: "P2025",
+        clientVersion: "test",
+      }),
+    );
+    await expect(
+      resolveCounterparties(printed(), "RU", {
+        supplier: { mode: "existing", id: legacy.id },
+      }),
+    ).rejects.toThrow("taxConflict");
+    expect(state.db.recipientAlias.findMany).not.toHaveBeenCalled();
+    expect(state.db.supplierAlias.upsert).not.toHaveBeenCalled();
   });
 });

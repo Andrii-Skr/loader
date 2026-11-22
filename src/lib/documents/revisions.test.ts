@@ -85,6 +85,40 @@ describe("selectInvoiceDocumentVersion", () => {
       data: { taxCoverageStatus: TaxCoverageStatus.NEEDS_SELECTION },
     });
   });
+
+  it("switches a tax invoice to the chosen OCR revision and drops stale coverage", async () => {
+    tx.document.findUnique
+      .mockResolvedValueOnce({
+        ...selectedDocument,
+        documentTypeId: 1,
+        extractionStatus: DocumentStatus.NEEDS_REVIEW,
+        reviewRequired: true,
+      })
+      .mockResolvedValueOnce({ lineItems: [], invoiceCoverages: [] });
+    tx.document.findMany.mockResolvedValue([
+      { id: 20, isCurrent: false },
+      { id: 19, isCurrent: true },
+    ]);
+    tx.documentTaxCoverage.findMany.mockResolvedValue([{ invoiceDocumentId: 41 }]);
+
+    await expect(selectInvoiceDocumentVersion({ documentId: 20 })).resolves.toEqual({
+      taxInvoiceDocumentIds: [],
+    });
+    expect(tx.document.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ documentTypeId: 1 }) }),
+    );
+    expect(tx.documentTaxCoverage.deleteMany).toHaveBeenCalledWith({
+      where: { taxInvoiceDocumentId: { in: [20, 19] } },
+    });
+    expect(tx.document.update).toHaveBeenCalledWith({
+      where: { id: 20 },
+      data: { isCurrent: true },
+    });
+    expect(tx.document.update).toHaveBeenCalledWith({
+      where: { id: 41 },
+      data: { hasTaxInvoice: false },
+    });
+  });
 });
 
 describe("copyDocumentIssueMappings", () => {

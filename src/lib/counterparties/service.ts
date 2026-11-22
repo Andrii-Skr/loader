@@ -5,10 +5,10 @@ import type { DocumentContour, ParsedParty, ParsedVatInvoice } from "@/lib/pdf/t
 import { prisma } from "@/lib/prisma";
 import { scoreTextSimilarity } from "@/lib/publication-mappings/matching";
 import {
-  hasTaxConflict,
   isSyntheticTaxId,
   matchParty,
   partyNameKey,
+  partyTaxRelation,
   sourceTaxId,
 } from "./matching";
 import type { PartyChoice, PartyChoices, PartyOption, PartyQuestion, PartyRole } from "./schema";
@@ -17,7 +17,10 @@ type Db = Prisma.TransactionClient;
 export class PartyResolutionError extends Error {}
 export type ResolvedParties = { supplier: PartyOption; recipient: PartyOption };
 export class PartySelectionRequired extends Error {
-  constructor(public readonly questions: PartyQuestion[]) {
+  constructor(
+    public readonly questions: PartyQuestion[],
+    public readonly matched: Partial<ResolvedParties> = {},
+  ) {
     super("partySelectionRequired");
   }
 }
@@ -86,15 +89,16 @@ const inspectParty = async (
   party: ParsedParty,
   contour: DocumentContour,
   supplierTaxId = "",
+  scanned = false,
 ) => {
-  const options: PartyOption[] =
+  const options =
     role === "supplier"
       ? await db.supplier.findMany({
-          select: { id: true, name: true, taxId: true },
+          select: { id: true, name: true, taxId: true, kpp: true },
           orderBy: { name: "asc" },
         })
       : await db.recipient.findMany({
-          select: { id: true, name: true, taxId: true },
+          select: { id: true, name: true, taxId: true, kpp: true },
           orderBy: { name: "asc" },
         });
   const normalizedName = partyNameKey(party.name);
@@ -132,14 +136,18 @@ const inspectParty = async (
         : null);
     alias = global?.recipient ?? null;
   }
-  const matched = matchParty({ party, contour, options, alias });
+  const matched = matchParty({ party, contour, options, alias, scanned });
   const taxId = sourceTaxId(party, contour);
+  const rankIdentity = contour === "RU" && taxId !== null;
   const candidates = options
-    .filter((option) => !hasTaxConflict(taxId, option.taxId))
+    .filter((option) => partyTaxRelation(taxId, option, contour) !== "conflict")
     .sort(
       (a, b) =>
-        scoreTextSimilarity(partyNameKey(party.name), partyNameKey(b.name)) -
-        scoreTextSimilarity(partyNameKey(party.name), partyNameKey(a.name)),
+        (rankIdentity
+          ? Number(isSyntheticTaxId(a.taxId)) - Number(isSyntheticTaxId(b.taxId))
+          : 0) ||
+        scoreTextSimilarity(normalizedName, partyNameKey(b.name)) -
+          scoreTextSimilarity(normalizedName, partyNameKey(a.name)),
     );
   return {
     matched,
@@ -162,22 +170,32 @@ const chooseParty = async (
   supplierTaxId: string,
 ): Promise<PartyOption> => {
   if (!choice) throw new PartyResolutionError("invalidInput");
+  const incomingTaxId = sourceTaxId(party, contour);
   let selected: PartyOption | null;
   if (choice.mode === "existing") {
-    selected =
+    const candidate =
       role === "supplier"
         ? await db.supplier.findUnique({ where: { id: choice.id } })
         : await db.recipient.findUnique({ where: { id: choice.id } });
-    if (!selected || hasTaxConflict(sourceTaxId(party, contour), selected.taxId))
-      throw new PartyResolutionError("taxConflict");
-    const incomingTaxId = sourceTaxId(party, contour);
-    if (incomingTaxId && isSyntheticTaxId(selected.taxId)) {
-      const oldTaxId = selected.taxId;
+    if (!candidate) throw new PartyResolutionError("taxConflict");
+    const relation = partyTaxRelation(incomingTaxId, candidate, contour);
+    if (relation === "conflict") throw new PartyResolutionError("taxConflict");
+    selected = candidate;
+    if (incomingTaxId && relation === "promote") {
+      const oldTaxId = candidate.taxId;
       const data = { taxId: incomingTaxId, kpp: party.kpp };
-      selected =
-        role === "supplier"
-          ? await db.supplier.update({ where: { id: selected.id }, data })
-          : await db.recipient.update({ where: { id: selected.id }, data });
+      // Another confirmation may have supplied a branch since the initial read.
+      const where = { id: candidate.id, taxId: oldTaxId, kpp: candidate.kpp };
+      try {
+        selected =
+          role === "supplier"
+            ? await db.supplier.update({ where, data })
+            : await db.recipient.update({ where, data });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025")
+          throw new PartyResolutionError("taxConflict");
+        throw error;
+      }
       if (role === "supplier") {
         const scopes = await db.recipientAlias.findMany({
           where: { sourceSupplierTaxId: oldTaxId },
@@ -201,7 +219,7 @@ const chooseParty = async (
       existingNames.some(
         (option) =>
           partyNameKey(option.name) === partyNameKey(choice.name) &&
-          !hasTaxConflict(sourceTaxId(party, contour), option.taxId),
+          partyTaxRelation(incomingTaxId, option, contour) !== "conflict",
       )
     )
       throw new PartyResolutionError("duplicateName");
@@ -213,13 +231,16 @@ const chooseParty = async (
         ? await db.supplier.upsert({ where: { taxId }, update: {}, create: data })
         : await db.recipient.upsert({ where: { taxId }, update: {}, create: data });
   }
-  await rememberPartyAlias(db, {
-    role,
-    id: selected.id,
-    contour,
-    name: party.name,
-    sourceSupplierTaxId: supplierTaxId,
-  });
+  // Some scanned preliminary invoices contain a tax ID but no printed seller name.
+  if (party.name.trim()) {
+    await rememberPartyAlias(db, {
+      role,
+      id: selected.id,
+      contour,
+      name: party.name,
+      sourceSupplierTaxId: supplierTaxId,
+    });
+  }
   return selected;
 };
 
@@ -228,10 +249,18 @@ export const resolveCounterparties = async (
   parsed: ParsedVatInvoice,
   contour: DocumentContour,
   choices: PartyChoices = {},
+  { scanned = false }: { scanned?: boolean } = {},
 ): Promise<ResolvedParties> =>
   prisma
     .$transaction(async (db) => {
-      const supplierState = await inspectParty(db, "supplier", parsed.supplier, contour);
+      const supplierState = await inspectParty(
+        db,
+        "supplier",
+        parsed.supplier,
+        contour,
+        "",
+        scanned,
+      );
       const supplierScope =
         supplierState.matched?.taxId ?? sourceTaxId(parsed.supplier, contour) ?? "";
       const recipientState = await inspectParty(
@@ -240,11 +269,16 @@ export const resolveCounterparties = async (
         parsed.recipient,
         contour,
         supplierScope,
+        scanned,
       );
       const questions: PartyQuestion[] = [];
       if (!supplierState.matched && !choices.supplier) questions.push(supplierState.question);
       if (!recipientState.matched && !choices.recipient) questions.push(recipientState.question);
-      if (questions.length) throw new PartySelectionRequired(questions);
+      if (questions.length)
+        throw new PartySelectionRequired(questions, {
+          ...(supplierState.matched ? { supplier: supplierState.matched } : {}),
+          ...(recipientState.matched ? { recipient: recipientState.matched } : {}),
+        });
       const supplier =
         supplierState.matched ??
         (await chooseParty(db, "supplier", parsed.supplier, contour, choices.supplier, ""));
@@ -252,7 +286,7 @@ export const resolveCounterparties = async (
       const recipientAfterSupplier =
         supplier.taxId === supplierScope
           ? recipientState
-          : await inspectParty(db, "recipient", parsed.recipient, contour, supplier.taxId);
+          : await inspectParty(db, "recipient", parsed.recipient, contour, supplier.taxId, scanned);
       if (!recipientAfterSupplier.matched && !choices.recipient)
         throw new PartySelectionRequired([recipientAfterSupplier.question]);
       const recipient =

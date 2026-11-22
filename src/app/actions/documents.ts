@@ -10,6 +10,7 @@ import { z } from "zod";
 import { DocumentStatus } from "@/generated/prisma/client";
 import { type AppLocale, routing } from "@/i18n/routing";
 import { InvalidDocumentDateError, parseDocumentDate } from "@/lib/documents/date";
+import { type OcrDraft, createOcrDraft } from "@/lib/documents/ocr-draft";
 import { copyDocumentIssueMappings, selectInvoiceDocumentVersion } from "@/lib/documents/revisions";
 import {
   autoMatchTaxInvoice,
@@ -20,13 +21,20 @@ import {
 import { saveUploadedFile } from "@/lib/files/save-upload";
 import { PdfExtractionError, extractPdfText } from "@/lib/pdf/extract-pdf-text";
 import { parseLandpressXls } from "@/lib/pdf/invoice-document-parser";
-import { UnsupportedRuInvoiceXlsError, parseRuInvoiceXls } from "@/lib/pdf/invoice-ru";
+import {
+  UnsupportedRuInvoiceXlsError,
+  getRuInvoiceIdentity,
+  parseRuInvoiceXls,
+} from "@/lib/pdf/invoice-ru";
 import {
   type DocumentContour,
   InvoiceDetectionError,
   detectAndParseDocument,
 } from "@/lib/pdf/parser";
 import { ingestInvoiceDocument, ingestVatInvoice } from "@/lib/pdf/persist";
+import { completeScannedPaymentRows, readScannedInvoiceRows } from "@/lib/pdf/scanned-invoice-rows";
+import { enrichScannedPublications } from "@/lib/pdf/scanned-publications";
+import { prepareInvoiceFiles } from "@/lib/pdf/split-invoices";
 import type { ParsedVatInvoice } from "@/lib/pdf/types";
 import { prisma } from "@/lib/prisma";
 import { abortAction, appAction, appFormDataAction } from "@/utils/appAction";
@@ -34,6 +42,7 @@ import { abortAction, appAction, appFormDataAction } from "@/utils/appAction";
 import {
   type PartyChoices,
   type PartySelection,
+  maxPartyRetryGroups,
   partyChoicesSchema,
 } from "@/lib/counterparties/schema";
 import {
@@ -42,10 +51,18 @@ import {
   resolveCounterparties,
 } from "@/lib/counterparties/service";
 
+const sourcePagesSchema = z
+  .array(z.number().int().positive())
+  .min(1)
+  .max(1000)
+  .refine((pages) => pages.every((page, index) => index === 0 || page > pages[index - 1]));
+
 const uploadDocumentsSchema = z.object({
   files: z.array(z.instanceof(File)),
   extractedText: z.string().optional(),
   partyChoices: partyChoicesSchema.optional(),
+  sourcePages: sourcePagesSchema.optional(),
+  retrySourcePages: z.array(sourcePagesSchema).min(1).max(maxPartyRetryGroups).optional(),
 });
 
 export type UploadInvoiceActionResult = {
@@ -56,6 +73,8 @@ export type UploadInvoiceActionResult = {
   replacementCount: number;
   results: Array<{
     fileName: string;
+    sourceFileName?: string;
+    sourcePages?: number[];
     errorKey:
       | "partySelectionRequired"
       | "partyResolutionFailed"
@@ -71,6 +90,7 @@ export type UploadInvoiceActionResult = {
       | "pdfOcrUnavailable"
       | null;
     partySelection?: PartySelection;
+    reviewRequired?: true;
     detail?: string | null;
     replacedDocumentId?: number | null;
     replacedDocumentName?: string | null;
@@ -128,6 +148,8 @@ export const uploadDocuments = appFormDataAction<
   {
     files: File[];
     extractedText: string;
+    sourcePages?: number[];
+    retrySourcePages?: number[][];
     partyChoices?: PartyChoices;
   },
   z.infer<typeof uploadDocumentsSchema>,
@@ -151,12 +173,14 @@ export const uploadDocuments = appFormDataAction<
 
     for (const file of parsedInput.files) {
       results.push(
-        await uploadSingleDocument({
+        ...(await uploadDocumentFile({
           file,
           extractedText: parsedInput.extractedText?.trim() || null,
           uploadedById: existingUser.id,
           partyChoices: parsedInput.partyChoices,
-        }),
+          sourcePages: parsedInput.sourcePages,
+          retrySourcePages: parsedInput.retrySourcePages,
+        })),
       );
     }
 
@@ -194,20 +218,39 @@ export const uploadDocuments = appFormDataAction<
       }
 
       let partyChoices: unknown;
+      let sourcePages: unknown;
+      let retrySourcePages: unknown;
       try {
+        const rawPages = formData.get("sourcePages");
+        sourcePages = rawPages ? JSON.parse(String(rawPages)) : undefined;
+        const rawRetryPages = formData.get("retrySourcePages");
+        retrySourcePages = rawRetryPages ? JSON.parse(String(rawRetryPages)) : undefined;
         const raw = formData.get("partyChoices");
         partyChoices = raw ? JSON.parse(String(raw)) : undefined;
       } catch {
         return abortAction(emptyUploadResult("invalidInput"));
       }
-      if (partyChoices && selectedFiles.length !== 1)
+      if ((partyChoices || sourcePages || retrySourcePages) && selectedFiles.length !== 1)
         return abortAction(emptyUploadResult("invalidInput"));
       const choiceResult = partyChoicesSchema.optional().safeParse(partyChoices);
       if (!choiceResult.success) return abortAction(emptyUploadResult("invalidInput"));
+      const pagesResult = uploadDocumentsSchema.shape.sourcePages.safeParse(sourcePages);
+      if (!pagesResult.success) return abortAction(emptyUploadResult("invalidInput"));
+      const retryResult = uploadDocumentsSchema.shape.retrySourcePages.safeParse(retrySourcePages);
+      if (!retryResult.success) return abortAction(emptyUploadResult("invalidInput"));
+      if (retryResult.data) {
+        if (!pagesResult.data || !(choiceResult.data?.supplier || choiceResult.data?.recipient))
+          return abortAction(emptyUploadResult("invalidInput"));
+        const pages = [...pagesResult.data, ...retryResult.data.flat()];
+        if (new Set(pages).size !== pages.length)
+          return abortAction(emptyUploadResult("invalidInput"));
+      }
       return {
         ok: true,
         value: {
           partyChoices: choiceResult.data,
+          sourcePages: pagesResult.data,
+          retrySourcePages: retryResult.data,
           files: selectedFiles,
           extractedText: String(formData.get("extractedText") ?? ""),
         },
@@ -364,34 +407,109 @@ const emptyUploadResult = (
   results: [],
 });
 
+const uploadDocumentFile = async (input: {
+  file: File;
+  extractedText: string | null;
+  uploadedById: number;
+  partyChoices?: PartyChoices;
+  sourcePages?: number[];
+  retrySourcePages?: number[][];
+}): Promise<UploadInvoiceActionResult["results"]> => {
+  let prepared: Awaited<ReturnType<typeof prepareInvoiceFiles>>;
+  const retryGroups =
+    input.sourcePages && input.retrySourcePages
+      ? [input.sourcePages, ...input.retrySourcePages]
+      : null;
+  const invalidPages = () => [{ fileName: input.file.name, errorKey: "pdfReadFailed" as const }];
+  try {
+    prepared = await prepareInvoiceFiles(input.file, retryGroups ? undefined : input.sourcePages);
+  } catch (extractionError) {
+    if (extractionError instanceof PdfExtractionError) {
+      return [
+        {
+          fileName: input.file.name,
+          errorKey: extractionError.code,
+          detail: extractionError.detail ?? null,
+        },
+      ];
+    }
+    return [await uploadSingleDocument({ ...input, extractionError })];
+  }
+  if (!prepared) return retryGroups ? invalidPages() : [await uploadSingleDocument(input)];
+  if (retryGroups) {
+    const byPages = new Map(prepared.map((part) => [part.sourcePages?.join(","), part]));
+    const selected: typeof prepared = [];
+    for (const pages of retryGroups) {
+      const part = byPages.get(pages.join(","));
+      if (!part) return invalidPages();
+      selected.push(part);
+    }
+    prepared = selected;
+  } else if (prepared.length > 1 && input.partyChoices) {
+    return invalidPages();
+  }
+  const results: UploadInvoiceActionResult["results"] = [];
+  for (const [index, part] of prepared.entries()) {
+    const result = await uploadSingleDocument({
+      ...input,
+      file: part.file,
+      extractedText: part.extractedText,
+      forceReview: part.reviewRequired,
+      ocrEngine: part.ocrEngine,
+      // Other invoices use ordinary matching after the confirmed choice has been saved.
+      partyChoices: !retryGroups || index === 0 ? input.partyChoices : undefined,
+    });
+    results.push({ ...result, sourceFileName: input.file.name, sourcePages: part.sourcePages });
+    if (retryGroups && index === 0 && result.errorKey && result.errorKey !== "duplicateDocument")
+      break;
+  }
+  return results;
+};
+
 const uploadSingleDocument = async ({
   file,
   extractedText,
   uploadedById,
   partyChoices,
+  extractionError,
+  forceReview = false,
+  ocrEngine,
 }: {
   file: File;
   extractedText: string | null;
   uploadedById: number;
   partyChoices?: PartyChoices;
+  extractionError?: unknown;
+  forceReview?: boolean;
+  ocrEngine?: "rust" | "legacy";
 }) => {
+  const rustOcr = ocrEngine === "rust";
   const sourceFilePath = await saveUploadedFile(file);
   let createdId: number | null = null;
   let contentHash: string | null = null;
   let resolvedText: string | null = extractedText;
 
   try {
+    if (extractionError) throw extractionError;
     const fileBytes = await readFile(sourceFilePath);
     const isPdfContent = fileBytes.subarray(0, 4).toString("ascii") === "%PDF";
-    const isXls = file.name.toLocaleLowerCase("en-US").endsWith(".xls") && !isPdfContent;
-    contentHash = createHash("sha256").update(fileBytes).digest("hex");
+    const isXls =
+      ocrEngine === undefined &&
+      file.name.toLocaleLowerCase("en-US").endsWith(".xls") &&
+      !isPdfContent;
+    const hash = createHash("sha256").update(fileBytes).digest("hex");
+    contentHash = hash;
     const existingContent = await prisma.document.findFirst({
       where: {
-        contentHash,
+        contentHash: hash,
         extractionStatus: { not: DocumentStatus.FAILED },
       },
       select: { id: true, isCurrent: true },
+      ...(rustOcr ? { orderBy: { isCurrent: "desc" as const } } : {}),
     });
+    if (rustOcr && existingContent?.isCurrent) {
+      throw new DuplicateDocumentError("Duplicate document");
+    }
 
     let detectedDocument: {
       contour: DocumentContour;
@@ -400,7 +518,47 @@ const uploadSingleDocument = async ({
       parsed: ParsedVatInvoice;
     };
 
-    if (isXls) {
+    let documentDate: Date;
+    if (rustOcr) {
+      const ocrText = extractedText ?? "";
+      resolvedText = ocrText;
+      try {
+        detectedDocument = detectAndParseDocument(ocrText);
+        documentDate = parseDocumentDate(detectedDocument.parsed.documentDate);
+      } catch {
+        const observedRows = readScannedInvoiceRows(ocrText);
+        const identity = observedRows.length ? getRuInvoiceIdentity(ocrText) : null;
+        const [number, date] = identity?.split(":") ?? [];
+        const rows = date
+          ? (
+              await enrichScannedPublications(
+                { documentDate: date, lineItems: [], incompleteLineItems: observedRows },
+                "RU",
+              )
+            ).incompleteLineItems
+          : observedRows;
+        await saveUnparsedRustDocument({
+          sourceFileName: file.name,
+          sourceFilePath,
+          uploadedById,
+          contentHash,
+          rawText: ocrText,
+          ...(rows.length ? { ocrDraft: createOcrDraft(rows) } : {}),
+          ...(number && date
+            ? {
+                headers: {
+                  documentTypeId: 2,
+                  documentContour: "RU",
+                  documentNumber: number,
+                  documentDate: parseDocumentDate(date),
+                  currency: "RUB",
+                },
+              }
+            : {}),
+        });
+        return { fileName: file.name, errorKey: null, detail: null, reviewRequired: true as const };
+      }
+    } else if (isXls) {
       // Only fall back on layout detection errors; invalid dates must propagate.
       try {
         detectedDocument = {
@@ -418,14 +576,61 @@ const uploadSingleDocument = async ({
           parsed: parseLandpressXls(fileBytes),
         };
       }
+      documentDate = parseDocumentDate(detectedDocument.parsed.documentDate);
     } else {
       resolvedText = extractedText || (await extractPdfText(sourceFilePath));
       detectedDocument = detectAndParseDocument(resolvedText);
+      documentDate = parseDocumentDate(detectedDocument.parsed.documentDate);
     }
 
-    const { contour, documentTypeId, parsed, parserVersion } = detectedDocument;
-    const documentDate = parseDocumentDate(parsed.documentDate);
-    const resolvedParties = await resolveCounterparties(parsed, contour, partyChoices);
+    const { contour, documentTypeId, parserVersion } = detectedDocument;
+    // Extraction warnings are server-derived metadata, never a client-controlled override.
+    const detected = detectedDocument.parsed;
+    const scanned =
+      rustOcr && contour === "RU" && documentTypeId === 2
+        ? completeScannedPaymentRows(detected)
+        : detected;
+    const parsed = rustOcr
+      ? await enrichScannedPublications({ ...scanned, reviewRequired: true }, contour)
+      : forceReview
+        ? { ...scanned, reviewRequired: true }
+        : scanned;
+    const resolvedParties = await (rustOcr
+      ? resolveCounterparties(parsed, contour, partyChoices, { scanned: true })
+      : resolveCounterparties(parsed, contour, partyChoices)
+    ).catch(async (error: unknown) => {
+      const rows = [...parsed.lineItems, ...(parsed.incompleteLineItems ?? [])];
+      if (!rustOcr || !(error instanceof PartySelectionRequired) || !rows.length || partyChoices)
+        throw error;
+      const { supplier, recipient } = error.matched;
+      await saveUnparsedRustDocument({
+        sourceFileName: file.name,
+        sourceFilePath,
+        uploadedById,
+        contentHash: hash,
+        rawText: resolvedText ?? parsed.rawText,
+        ocrDraft: createOcrDraft(rows, {
+          ...(supplier ? { supplierId: supplier.id } : {}),
+          ...(recipient ? { recipientId: recipient.id } : {}),
+        }),
+        headers: {
+          documentTypeId,
+          parserVersion,
+          documentContour: contour,
+          documentType: parsed.documentType,
+          documentDate,
+          documentNumber: parsed.documentNumber,
+          currency: contour === "RU" ? "RUB" : "UAH",
+          totalAmount: new Prisma.Decimal(parsed.totalAmount),
+          vatAmount: parsed.vatAmount === null ? null : new Prisma.Decimal(parsed.vatAmount),
+          baseAmount: parsed.baseAmount === null ? null : new Prisma.Decimal(parsed.baseAmount),
+          ...(documentTypeId === 1 ? { taxCoverageStatus: "NO_CANDIDATES" } : {}),
+        },
+      });
+      return null;
+    });
+    if (!resolvedParties)
+      return { fileName: file.name, errorKey: null, detail: null, reviewRequired: true as const };
     const supplierTaxId = resolvedParties.supplier.taxId;
     const version = await getDocumentVersion({
       contour,
@@ -455,7 +660,8 @@ const uploadSingleDocument = async ({
       throw new DuplicateDocumentError("Equivalent invoice content already exists");
     }
 
-    const needsVersionSelection = documentTypeId === 2 && version.currentDocumentId !== null;
+    const needsVersionSelection =
+      (documentTypeId === 2 || rustOcr) && version.currentDocumentId !== null;
     const created = await prisma.document.create({
       data: {
         sourceFileName: file.name,
@@ -467,6 +673,7 @@ const uploadSingleDocument = async ({
         supersedesId: version.supersedesId ?? undefined,
         isCurrent: version.currentDocumentId === null,
         extractionStatus: DocumentStatus.PENDING,
+        ...(rustOcr && documentTypeId === 1 ? { taxCoverageStatus: "NO_CANDIDATES" } : {}),
       },
     });
     const createdDocumentId = created.id;
@@ -478,20 +685,24 @@ const uploadSingleDocument = async ({
         contour,
         resolvedParties,
         rawText: resolvedText ?? "",
+        ...(rustOcr ? { parsedInvoice: parsed } : {}),
+        ...(rustOcr || forceReview ? { forceReview: true } : {}),
       });
-      if (version.currentDocumentId !== null) {
+      if (version.currentDocumentId !== null && !needsVersionSelection) {
         await retireDocumentForNewVersion({
           documentId: version.currentDocumentId,
           documentTypeId,
           newDocumentId: createdDocumentId,
         });
       }
-      await autoMatchTaxInvoice(createdDocumentId).catch(async () => {
-        await prisma.document.update({
-          where: { id: createdDocumentId },
-          data: { taxCoverageStatus: "NO_CANDIDATES" },
+      if (!rustOcr) {
+        await autoMatchTaxInvoice(createdDocumentId).catch(async () => {
+          await prisma.document.update({
+            where: { id: createdDocumentId },
+            data: { taxCoverageStatus: "NO_CANDIDATES" },
+          });
         });
-      });
+      }
     } else {
       await ingestInvoiceDocument({
         documentId: createdDocumentId,
@@ -507,7 +718,7 @@ const uploadSingleDocument = async ({
           targetDocumentId: createdDocumentId,
         });
       }
-      if (!needsVersionSelection) {
+      if (!needsVersionSelection && !rustOcr) {
         await rematchUncoveredTaxInvoicesForInvoice(createdDocumentId).catch((error) => {
           console.error("Could not rematch uncovered tax invoices", error);
         });
@@ -518,7 +729,8 @@ const uploadSingleDocument = async ({
       fileName: file.name,
       errorKey: null,
       detail: null,
-      replacedDocumentId: version.supersedesId,
+      ...(rustOcr ? { reviewRequired: true as const } : {}),
+      replacedDocumentId: rustOcr && needsVersionSelection ? null : version.supersedesId,
       replacedDocumentName: version.replacedDocumentName,
       replacedRevision: version.replacedRevision,
       revision: version.revision,
@@ -667,6 +879,72 @@ const uploadSingleDocument = async ({
 };
 
 class DuplicateDocumentError extends Error {}
+
+const saveUnparsedRustDocument = async ({
+  headers,
+  ...input
+}: {
+  sourceFileName: string;
+  sourceFilePath: string;
+  uploadedById: number;
+  contentHash: string;
+  rawText: string;
+  ocrDraft?: OcrDraft;
+  headers?: Pick<
+    Prisma.DocumentUncheckedCreateInput,
+    | "documentTypeId"
+    | "parserVersion"
+    | "documentContour"
+    | "documentType"
+    | "documentDate"
+    | "documentNumber"
+    | "currency"
+    | "totalAmount"
+    | "vatAmount"
+    | "baseAmount"
+    | "taxCoverageStatus"
+  >;
+}) => {
+  // A draft has no invoice identity yet, so the revision unique key cannot guard this insert.
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await prisma.$transaction(
+        async (tx) => {
+          const duplicate = await tx.document.findFirst({
+            where: {
+              contentHash: input.contentHash,
+              isCurrent: true,
+              extractionStatus: { not: DocumentStatus.FAILED },
+            },
+            select: { id: true },
+          });
+          if (duplicate) throw new DuplicateDocumentError("Duplicate document");
+          await tx.document.create({
+            data: {
+              ...input,
+              documentTypeId: 2,
+              parserVersion: "invoice-detector-v1",
+              ...headers,
+              extractionStatus: DocumentStatus.NEEDS_REVIEW,
+              reviewRequired: true,
+              extractedAt: new Date(),
+            },
+          });
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+      return;
+    } catch (error) {
+      if (
+        attempt >= 3 ||
+        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+        error.code !== "P2034"
+      ) {
+        throw error;
+      }
+    }
+  }
+};
 
 const getDocumentVersion = async ({
   contour,
@@ -834,6 +1112,8 @@ const hasEquivalentInvoiceContent = async ({
   supplierTaxId: string;
   recipientTaxId: string;
 }) => {
+  // Incomplete OCR snapshots are not equivalent merely because their typed row arrays are empty.
+  if (parsed.incompleteLineItems?.length) return false;
   const supplier = await prisma.supplier.findUnique({
     where: { taxId: supplierTaxId },
     select: { id: true },
@@ -846,6 +1126,7 @@ const hasEquivalentInvoiceContent = async ({
     where: {
       documentTypeId: 2,
       extractionStatus: { not: DocumentStatus.FAILED },
+      ocrDraft: { equals: Prisma.DbNull },
       documentContour: contour,
       documentNumber: parsed.documentNumber,
       documentDate: parseDocumentDate(parsed.documentDate),

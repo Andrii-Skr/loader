@@ -19,6 +19,7 @@ import {
 import { Link } from "@/i18n/navigation";
 import { type AppLocale, routing } from "@/i18n/routing";
 import { getLineItemMappingStatusKey } from "@/lib/documents/mapping-status";
+import { readOcrDraft } from "@/lib/documents/ocr-draft";
 import { getDashboardDocumentById } from "@/lib/documents/queries";
 
 export const dynamic = "force-dynamic";
@@ -105,18 +106,23 @@ export default async function DocumentDetailsPage({
     notFound();
   }
 
-  const [session, document, t, common, format] = await Promise.all([
+  const [session, document, t, common, format, review] = await Promise.all([
     auth(),
     getDashboardDocumentById(parsedDocumentId.data),
     getTranslations({ locale, namespace: "DocumentDetails" }),
     getTranslations({ locale, namespace: "Common" }),
     getFormatter({ locale }),
+    getTranslations({ locale, namespace: "DocumentReview" }),
   ]);
   const canUseWorkspace = Boolean(session?.user);
 
   if (!document) {
     notFound();
   }
+  const draft = readOcrDraft(document.ocrDraft);
+  const rowCount = draft?.rows.length ?? document.lineItems.length;
+  const draftAmount = (value: string | null) =>
+    value === null ? review("unrecognized") : formatDecimal(format, value);
 
   const documentTypeLabel =
     document.documentTypeId === 1
@@ -151,6 +157,15 @@ export default async function DocumentDetailsPage({
           </div>
 
           <div style={{ display: "grid", gap: 8, justifyItems: "end" }}>
+            {document.reviewRequired ? <Badge>{review("needsReview")}</Badge> : null}
+            {document.isCurrent &&
+            (session?.user?.role === "ADMIN" || session?.user?.role === "OPERATOR") ? (
+              <Button asChild>
+                <Link href={`/dashboard/documents/${document.id}/review`} locale={locale}>
+                  {review("reviewLink")}
+                </Link>
+              </Button>
+            ) : null}
             <Button asChild variant="outline">
               <Link href="/dashboard" locale={locale}>
                 {common("backToCabinet")}
@@ -253,6 +268,22 @@ export default async function DocumentDetailsPage({
         </div>
       </Card>
 
+      {document.ocrDraft ? (
+        <Card className="grid gap-3 p-5">
+          <p className="text-sm">{review("savedDraftRows")}</p>
+          {document.isCurrent &&
+          (session?.user?.role === "ADMIN" || session?.user?.role === "OPERATOR") ? (
+            <Link
+              className="text-sm underline underline-offset-4"
+              href={`/dashboard/documents/${document.id}/review`}
+              locale={locale}
+            >
+              {review("reviewLink")}
+            </Link>
+          ) : null}
+        </Card>
+      ) : null}
+
       <Card className="grid gap-4 rounded-[34px] p-6">
         <div
           style={{ display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}
@@ -266,8 +297,8 @@ export default async function DocumentDetailsPage({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <Badge>{common("records", { count: document.lineItems.length })}</Badge>
-            {canUseWorkspace ? (
+            <Badge>{common("records", { count: rowCount })}</Badge>
+            {canUseWorkspace && !draft ? (
               <Button asChild size="sm" variant="outline">
                 <Link
                   href={{
@@ -298,15 +329,38 @@ export default async function DocumentDetailsPage({
                 <TableHead className="text-right">{t("table.unitPrice")}</TableHead>
                 <TableHead className="text-right">{t("table.baseAmount")}</TableHead>
                 <TableHead className="text-right">{t("table.vatAmount")}</TableHead>
+                <TableHead className="text-right">{t("table.totalAmount")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {document.lineItems.length === 0 ? (
+              {rowCount === 0 ? (
                 <TableRow>
-                  <TableCell className="muted" colSpan={8}>
+                  <TableCell className="muted" colSpan={9}>
                     {t("emptyLineItems")}
                   </TableCell>
                 </TableRow>
+              ) : draft ? (
+                draft.rows.map(({ rowKey, values }, index) => (
+                  <TableRow key={rowKey}>
+                    <TableCell>{index + 1}</TableCell>
+                    <TableCell>{values.description || review("unrecognized")}</TableCell>
+                    <TableCell className="muted">{common("pending")}</TableCell>
+                    <TableCell className="muted">{common("pending")}</TableCell>
+                    <TableCell>{values.quantity ?? review("unrecognized")}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {draftAmount(values.unitPrice)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {draftAmount(values.lineBaseAmount)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {draftAmount(values.lineVatAmount)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {draftAmount(values.lineTotalAmount)}
+                    </TableCell>
+                  </TableRow>
+                ))
               ) : (
                 document.lineItems.map((item) => {
                   const mappingStatus = getLineItemMappingStatusKey(item);
@@ -346,6 +400,11 @@ export default async function DocumentDetailsPage({
                       </TableCell>
                       <TableCell className="text-right [font-variant-numeric:tabular-nums]">
                         {formatDecimal(format, item.lineVatAmount)}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {item.lineTotalAmount === null
+                          ? common("pending")
+                          : formatDecimal(format, item.lineTotalAmount)}
                       </TableCell>
                     </TableRow>
                   );

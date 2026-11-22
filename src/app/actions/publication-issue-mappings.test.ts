@@ -12,6 +12,7 @@ const transactionMock = vi.hoisted(() => vi.fn());
 const applyPublicationMappingReplacementsMock = vi.hoisted(() => vi.fn());
 const preparePublicationMappingReplacementMock = vi.hoisted(() => vi.fn());
 const getExternalIssuePairsByIdsMock = vi.hoisted(() => vi.fn());
+const documentFindUniqueMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/auth", () => ({ auth: authMock }));
 vi.mock("next/cache", () => ({ revalidatePath: revalidatePathMock }));
@@ -42,6 +43,7 @@ import {
 } from "@/app/actions/publication-issue-mappings";
 
 const mappingTx = {
+  document: { findUnique: documentFindUniqueMock },
   specialDocumentExternalMatch: { deleteMany: deleteManyMock, createMany: createManyMock },
   specialDocument: { findMany: specialDocumentFindManyMock, update: updateMock },
 };
@@ -199,6 +201,8 @@ describe("saveDocumentLineAllocations", () => {
     }
   });
   beforeEach(() => {
+    documentFindUniqueMock.mockReset();
+    documentFindUniqueMock.mockResolvedValue({ ocrDraft: null });
     transactionMock.mockReset();
     transactionMock.mockImplementation(async (callback) => callback(mappingTx));
     authMock.mockReset();
@@ -232,6 +236,41 @@ describe("saveDocumentLineAllocations", () => {
         _count: { externalMatches: 0 },
       },
     ]);
+  });
+
+  it("rejects detailed allocations if an incomplete draft appears before the transaction writes", async () => {
+    documentFindUniqueMock.mockResolvedValue({ ocrDraft: { version: 1, rows: [] } });
+    const result = await saveDocumentLineAllocations(
+      createInput([{ quantity: "1150", externalIssueId: 101 }]),
+    );
+    expect(result).toEqual({ errorKey: "validationFailed" });
+    expect(deleteManyMock).not.toHaveBeenCalled();
+    expect(createManyMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a standard document mapping while its JSON draft is authoritative", async () => {
+    documentFindUniqueMock.mockResolvedValue({ ocrDraft: { version: 1, rows: [] } });
+    const result = await savePublicationIssueMappingRegistry({
+      locale: "ru",
+      documentId: 10,
+      publicationSelections: [],
+      issueMatches: [
+        {
+          publicationIssueId: 4,
+          matchedIssue: {
+            externalEditionId: 1,
+            externalEditionName: "Edition",
+            externalIssueId: 101,
+            externalIssueNumber: "101",
+          },
+        },
+      ],
+    });
+    expect(result).toEqual({ errorKey: "validationFailed" });
+    expect(applyPublicationMappingReplacementsMock).not.toHaveBeenCalled();
+    expect(createManyMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
   });
 
   it("saves a complete split and calculates amounts from quantity and price", async () => {
@@ -530,7 +569,7 @@ describe("saveDocumentLineAllocations", () => {
       expect.objectContaining({
         where: {
           publicationIssueId: 4,
-          document: { isCurrent: true },
+          document: { isCurrent: true, ocrDraft: { equals: Prisma.DbNull } },
         },
       }),
     );

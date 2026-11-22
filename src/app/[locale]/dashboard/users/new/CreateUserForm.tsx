@@ -64,15 +64,19 @@ export function CreateUserForm() {
     setSuccessMessage(null);
 
     startTransition(async () => {
-      const result = await createUser(values);
+      try {
+        const result = await createUser(values);
 
-      if (result.errorKey) {
-        setServerError(t(`errors.${result.errorKey}`));
-        return;
+        if (result.errorKey) {
+          setServerError(t(`errors.${result.errorKey}`));
+          return;
+        }
+
+        form.reset(defaultValues);
+        setSuccessMessage(t("success"));
+      } catch {
+        setServerError(t("errors.requestFailed"));
       }
-
-      form.reset(defaultValues);
-      setSuccessMessage(t("success"));
     });
   };
 

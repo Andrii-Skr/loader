@@ -38,9 +38,33 @@ export type ParsedVatInvoice = {
   vatAmount: string | null;
   baseAmount: string | null;
   lineItems: ParsedLineItem[];
+  incompleteLineItems?: ParsedIncompleteLineItem[];
   rawText: string;
   reviewRequired: boolean;
 };
+
+/** Observed source row whose unreadable numeric cells must not become invented zeros. */
+export type ParsedIncompleteLineItem = {
+  lineNo: number;
+  sourceLineNo?: number | null;
+  inferredFields?: InferredInvoiceField[];
+  description: string;
+  unitName: string | null;
+  quantity: string | null;
+  unitPrice: string | null;
+  vatRate: string | null;
+  lineBaseAmount: string | null;
+  lineVatAmount: string | null;
+  lineTotalAmount: string | null;
+  rawRowText: string;
+};
+
+export type InferredInvoiceField =
+  | "quantity"
+  | "unitPrice"
+  | "lineBaseAmount"
+  | "lineVatAmount"
+  | "lineTotalAmount";
 
 export type ParsedPublicationIssue = {
   publicationName: string;

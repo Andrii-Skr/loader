@@ -1,0 +1,622 @@
+{
+  "version": 1,
+  "notes": [
+    "Independent transcription from rendered source pages, not OCR output.",
+    "Partial annotations assert only listed fields. Untested fields remain unknown; passing is not full-document accuracy.",
+    "Tax IDs are printed INN values, excluding separately printed KPP. Descriptions compare letters/digits after punctuation and whitespace normalization.",
+    "Unmarked documents form the original17 evaluation. addedInCohort expanded18 adds52.pdf; expanded19 additionally adds184.pdf, preserving comparable historical denominators."
+  ],
+  "documents": [
+    {
+      "fileName": "2 счета (1).pdf",
+      "pages": [1],
+      "documentNumber": "60",
+      "documentDate": "09.04.2026",
+      "totalAmount": "259462.50",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Любимая ярмарка сканвордов № 9",
+          "quantity": "12750",
+          "lineBaseAmount": "212674.18",
+          "lineVatAmount": "46788.32",
+          "lineTotalAmount": "259462.50"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "2630034789",
+      "baseAmount": "212674.18",
+      "vatAmount": "46788.32",
+      "notes": [
+        "One printed order row; unit price is not printed and is intentionally not asserted."
+      ]
+    },
+    {
+      "fileName": "2 счета (1).pdf",
+      "pages": [2],
+      "documentNumber": "61",
+      "documentDate": "09.04.2026",
+      "totalAmount": "54208.00",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Бум сканвордов № 5",
+          "quantity": "2200",
+          "lineBaseAmount": "44432.79",
+          "lineVatAmount": "9775.21",
+          "lineTotalAmount": "54208.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "2630034789",
+      "baseAmount": "44432.79",
+      "vatAmount": "9775.21",
+      "notes": [
+        "One printed order row; unit price is not printed and is intentionally not asserted."
+      ]
+    },
+    {
+      "fileName": "2 счета.pdf",
+      "pages": [1],
+      "documentNumber": "111",
+      "documentDate": "29.05.2026",
+      "totalAmount": "165690.00",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Любимая ярмарка сканвордов № 13",
+          "quantity": "13150",
+          "lineBaseAmount": "135811.48",
+          "lineVatAmount": "29878.52",
+          "lineTotalAmount": "165690.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "2630034789",
+      "baseAmount": "135811.48",
+      "vatAmount": "29878.52",
+      "notes": [
+        "One printed order row; unit price is not printed and is intentionally not asserted."
+      ]
+    },
+    {
+      "fileName": "2 счета.pdf",
+      "pages": [2],
+      "documentNumber": "112",
+      "documentDate": "29.05.2026",
+      "totalAmount": "41125.00",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Бум сканвордов №7",
+          "quantity": "2350",
+          "lineBaseAmount": "33709.00",
+          "lineVatAmount": "7416.00",
+          "lineTotalAmount": "41125.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "2630034789",
+      "baseAmount": "33709.00",
+      "vatAmount": "7416.00",
+      "notes": [
+        "One printed order row; unit price is not printed and is intentionally not asserted."
+      ]
+    },
+    {
+      "fileName": "4 счета.pdf",
+      "pages": [4],
+      "documentNumber": "66",
+      "documentDate": "16.04.2026",
+      "totalAmount": "52018.00",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "По-крупному.Соцветие сканвордов № 6",
+          "quantity": "3100",
+          "lineBaseAmount": "42637.70",
+          "lineVatAmount": "9380.30",
+          "lineTotalAmount": "52018.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "2630034789",
+      "baseAmount": "42637.70",
+      "vatAmount": "9380.30",
+      "notes": [
+        "One printed order row; unit price is not printed and is intentionally not asserted."
+      ]
+    },
+    {
+      "fileName": "5 счетов.pdf",
+      "pages": [1],
+      "documentNumber": "86",
+      "documentDate": "13.05.2026",
+      "totalAmount": "157500.00",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Любимая ярмарка сканвордов № 12",
+          "quantity": "12500",
+          "lineBaseAmount": "129098.35",
+          "lineVatAmount": "28401.65",
+          "lineTotalAmount": "157500.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "2630034789",
+      "baseAmount": "129098.35",
+      "vatAmount": "28401.65",
+      "notes": [
+        "One printed order row; unit price is not printed and is intentionally not asserted."
+      ]
+    },
+    {
+      "fileName": "5 счетов.pdf",
+      "pages": [2],
+      "documentNumber": "87",
+      "documentDate": "13.05.2026",
+      "totalAmount": "57600.00",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Царство сканвордов №7",
+          "quantity": "4500",
+          "lineBaseAmount": "47213.11",
+          "lineVatAmount": "10386.89",
+          "lineTotalAmount": "57600.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "2630034789",
+      "baseAmount": "47213.11",
+      "vatAmount": "10386.89",
+      "notes": [
+        "One printed order row; unit price is not printed and is intentionally not asserted."
+      ]
+    },
+    {
+      "fileName": "5 счетов.pdf",
+      "pages": [3],
+      "documentNumber": "88",
+      "documentDate": "13.05.2026",
+      "totalAmount": "37800.00",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Соцветие сканвордов № 7",
+          "quantity": "3000",
+          "lineBaseAmount": "30983.62",
+          "lineVatAmount": "6816.38",
+          "lineTotalAmount": "37800.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "2630034789",
+      "baseAmount": "30983.62",
+      "vatAmount": "6816.38",
+      "notes": [
+        "One printed order row; unit price is not printed and is intentionally not asserted."
+      ]
+    },
+    {
+      "fileName": "5 счетов.pdf",
+      "pages": [4],
+      "documentNumber": "89",
+      "documentDate": "13.05.2026",
+      "totalAmount": "37800.00",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "По-крупному.Соцветие сканвордов № 7",
+          "quantity": "3000",
+          "lineBaseAmount": "30983.62",
+          "lineVatAmount": "6816.38",
+          "lineTotalAmount": "37800.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "2630034789",
+      "baseAmount": "30983.62",
+      "vatAmount": "6816.38",
+      "notes": [
+        "One printed order row; unit price is not printed and is intentionally not asserted."
+      ]
+    },
+    {
+      "fileName": "5 счетов.pdf",
+      "pages": [5],
+      "documentNumber": "99",
+      "documentDate": "06.05.2026",
+      "totalAmount": "166320.00",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Любимая ярмарка сканвордов № 11",
+          "quantity": "13200",
+          "lineBaseAmount": "136327.86",
+          "lineVatAmount": "29992.14",
+          "lineTotalAmount": "166320.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "2630034789",
+      "baseAmount": "136327.86",
+      "vatAmount": "29992.14",
+      "notes": [
+        "One printed order row; unit price is not printed and is intentionally not asserted."
+      ]
+    },
+    {
+      "fileName": "157.pdf",
+      "rendering": [
+        {
+          "page": 1,
+          "width": 2480,
+          "height": 3507,
+          "dpi": 300,
+          "source": "native"
+        }
+      ],
+      "pages": [1],
+      "documentNumber": "157",
+      "documentDate": "17.04.2026",
+      "totalAmount": "913828.00",
+      "lineCount": 10,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "quantity": "6100",
+          "unitPrice": "10.96",
+          "lineTotalAmount": "66856.00"
+        },
+        {
+          "lineNo": 2,
+          "quantity": "4000",
+          "unitPrice": "12.59",
+          "lineTotalAmount": "50360.00"
+        },
+        {
+          "lineNo": 3,
+          "quantity": "9000",
+          "unitPrice": "15.63",
+          "lineTotalAmount": "140670.00"
+        },
+        {
+          "lineNo": 4,
+          "quantity": "3100",
+          "unitPrice": "12.82",
+          "lineTotalAmount": "39742.00"
+        },
+        {
+          "lineNo": 5,
+          "quantity": "6300",
+          "unitPrice": "17.05",
+          "lineTotalAmount": "107415.00"
+        },
+        {
+          "lineNo": 6,
+          "quantity": "5000",
+          "unitPrice": "29.57",
+          "lineTotalAmount": "147850.00"
+        },
+        {
+          "lineNo": 7,
+          "quantity": "2100",
+          "unitPrice": "14.34",
+          "lineTotalAmount": "30114.00"
+        },
+        {
+          "lineNo": 8,
+          "quantity": "7100",
+          "unitPrice": "17.15",
+          "lineTotalAmount": "121765.00"
+        },
+        {
+          "lineNo": 9,
+          "quantity": "6600",
+          "unitPrice": "16.71",
+          "lineTotalAmount": "110286.00"
+        },
+        {
+          "lineNo": 10,
+          "quantity": "4150",
+          "unitPrice": "23.80",
+          "lineTotalAmount": "98770.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "5249176354",
+      "vatAmount": "164788.65",
+      "notes": [
+        "VAT is included in printed row amounts. Descriptions not asserted in this partial transcription."
+      ]
+    },
+    {
+      "fileName": "62.pdf",
+      "pages": [1],
+      "documentNumber": "62",
+      "documentDate": "07.05.2026",
+      "totalAmount": "23400.00",
+      "lineCount": 2,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Печать обложки",
+          "quantity": "5000",
+          "unitPrice": "2.34",
+          "lineTotalAmount": "11700.00"
+        },
+        {
+          "lineNo": 2,
+          "description": "Печать обложки",
+          "quantity": "5000",
+          "unitPrice": "2.34",
+          "lineTotalAmount": "11700.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "6164248611",
+      "vatAmount": "4219.68",
+      "notes": ["VAT22% is included in row prices."]
+    },
+    {
+      "fileName": "Отгрузка 20.05.26.pdf",
+      "pages": [4, 5, 6],
+      "documentNumber": "144",
+      "documentDate": "06.05.2026",
+      "totalAmount": "37576.00",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Заказ 140, печать журнала \"Гигантский слон\" №6 внутренний блок 96п, 1+1, на бумаге заказчика, шитье",
+          "quantity": "5000",
+          "unitPrice": "6.16",
+          "lineBaseAmount": "30800.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "6165167394",
+      "baseAmount": "30800.00",
+      "vatAmount": "6776.00",
+      "notes": [
+        "Invoice page4 explicitly dates the invoice 06 May. Attachment TORG12/invoice-factura159 pages5–6 date20 May; these must not replace the commercial invoice identity.",
+        "Pages1–3 belong to another commercial invoice162 and are outside this partial annotation."
+      ]
+    },
+    {
+      "fileName": "Счет.pdf",
+      "pages": [1],
+      "documentNumber": "66",
+      "documentDate": "21.05.2026",
+      "totalAmount": "8900.00",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Печать обложки",
+          "quantity": "3100",
+          "unitPrice": "2.87",
+          "lineTotalAmount": "8900.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "6164248611",
+      "vatAmount": "1604.92",
+      "notes": [
+        "Printed rounded unit price2.87 does not exactly multiply to printed total8900; retain printed source values. VAT22% included."
+      ]
+    },
+    {
+      "fileName": "отгрузка 08.04.pdf",
+      "pages": [1, 2, 3],
+      "documentNumber": "109",
+      "documentDate": "07.04.2026",
+      "totalAmount": "23290.00",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Заказ 105, печать газеты \"Тайны и расследования.\" №8",
+          "quantity": "8300",
+          "unitPrice": "2.30",
+          "lineBaseAmount": "19090.16"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "6165167394",
+      "baseAmount": "19090.16",
+      "vatAmount": "4199.84",
+      "notes": [
+        "Commercial invoice109 page3 explicitly dates07 April. TORG12/invoice-factura107 pages1–2 date08 April and are matching attachments.",
+        "Pages4–6 are a different order: Мама дорогая№23 qty2400, commercial invoice93 dated26 March; not part of invoice109."
+      ]
+    },
+    {
+      "fileName": "счета ляс №23.pdf",
+      "pages": [1],
+      "documentNumber": "193",
+      "documentDate": "23.10.2026",
+      "totalAmount": "163800.00",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Любимая ярмарка сканвордов № 23",
+          "quantity": "13000",
+          "lineBaseAmount": "134262.29",
+          "lineVatAmount": "29537.71",
+          "lineTotalAmount": "163800.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "2630034789",
+      "baseAmount": "134262.29",
+      "vatAmount": "29537.71",
+      "notes": [
+        "One printed order row; unit price is not printed and is intentionally not asserted."
+      ]
+    },
+    {
+      "fileName": "счета ляс №23.pdf",
+      "pages": [2],
+      "documentNumber": "194",
+      "documentDate": "23.10.2026",
+      "totalAmount": "52500.00",
+      "lineCount": 1,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Бум сканвордов № 12",
+          "quantity": "3000",
+          "lineBaseAmount": "43032.79",
+          "lineVatAmount": "9467.21",
+          "lineTotalAmount": "52500.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "supplierTaxId": "2630034789",
+      "baseAmount": "43032.79",
+      "vatAmount": "9467.21",
+      "notes": [
+        "One printed order row; unit price is not printed and is intentionally not asserted."
+      ]
+    },
+    {
+      "fileName": "52.pdf",
+      "pages": [1],
+      "documentNumber": "52",
+      "documentDate": "16.04.2026",
+      "supplierTaxId": "6164248611",
+      "totalAmount": "16200.00",
+      "vatAmount": "2921.31",
+      "lineCount": 2,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "description": "Печать обложки",
+          "quantity": "2400",
+          "unitPrice": "3.13",
+          "lineTotalAmount": "7500.00"
+        },
+        {
+          "lineNo": 2,
+          "description": "Печать обложки",
+          "quantity": "3000",
+          "unitPrice": "2.90",
+          "lineTotalAmount": "8700.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "notes": [
+        "Expansion from the original 17-document evaluation: independently read source page019.png after a native-DPI row-retention regression.",
+        "Printed row1 quantity2400, price3.13 and gross7500 are transcribed literally despite their arithmetic discrepancy; no amount is inferred from multiplication.",
+        "Handwritten payment balance5717.50 is not the invoice total and is intentionally excluded."
+      ],
+      "addedInCohort": "expanded18"
+    },
+    {
+      "fileName": "184.pdf",
+      "addedInCohort": "expanded19",
+      "pages": [1],
+      "documentNumber": "184",
+      "documentDate": "06.05.2026",
+      "supplierTaxId": "5249176354",
+      "vatAmount": "149202.74",
+      "totalAmount": "827397.00",
+      "lineCount": 9,
+      "lineItems": [
+        {
+          "lineNo": 1,
+          "quantity": "4200",
+          "unitPrice": "12.59",
+          "lineTotalAmount": "52878.00"
+        },
+        {
+          "lineNo": 2,
+          "quantity": "8850",
+          "unitPrice": "16.28",
+          "lineTotalAmount": "144078.00"
+        },
+        {
+          "lineNo": 3,
+          "quantity": "3000",
+          "unitPrice": "12.82",
+          "lineTotalAmount": "38460.00"
+        },
+        {
+          "lineNo": 4,
+          "quantity": "4500",
+          "unitPrice": "14.30",
+          "lineTotalAmount": "64350.00"
+        },
+        {
+          "lineNo": 5,
+          "quantity": "5050",
+          "unitPrice": "19.76",
+          "lineTotalAmount": "99788.00"
+        },
+        {
+          "lineNo": 6,
+          "quantity": "8000",
+          "unitPrice": "20.31",
+          "lineTotalAmount": "162480.00"
+        },
+        {
+          "lineNo": 7,
+          "quantity": "4100",
+          "unitPrice": "12.59",
+          "lineTotalAmount": "51619.00"
+        },
+        {
+          "lineNo": 8,
+          "quantity": "10600",
+          "unitPrice": "15.84",
+          "lineTotalAmount": "167904.00"
+        },
+        {
+          "lineNo": 9,
+          "quantity": "2000",
+          "unitPrice": "22.92",
+          "lineTotalAmount": "45840.00"
+        }
+      ],
+      "coverage": "partial",
+      "verification": "source-image",
+      "notes": [
+        "Expansion from18 to19 evaluated documents: independent full source-page003.png visual verification; source ordinal sequence is exactly1 through9.",
+        "All9 quantity/printed-unit-price/gross triples and invoice number/date/VAT/total were transcribed from source pixels; OCR74/778 are not accepted as source ordinals.",
+        "Descriptions, individual derived line base/VAT amounts and bank details remain outside this partial annotation."
+      ]
+    }
+  ]
+}

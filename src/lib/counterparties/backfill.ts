@@ -1,7 +1,13 @@
 import { detectAndParseDocument } from "@/lib/pdf/parser";
 import { prisma } from "@/lib/prisma";
 import { mergeCanonicalParties } from "./manage";
-import { hasTaxConflict, isSyntheticTaxId, partyNameKey, sourceTaxId } from "./matching";
+import {
+  hasInvalidSourceTaxId,
+  hasTaxConflict,
+  isSyntheticTaxId,
+  partyNameKey,
+  sourceTaxId,
+} from "./matching";
 import type { PartyRole } from "./schema";
 import { PartyResolutionError, rememberPartyAlias } from "./service";
 
@@ -65,6 +71,10 @@ export const backfillCounterpartyAliases = async (apply = false) => {
     }
     for (const role of ["supplier", "recipient"] as const) {
       const target = document[role];
+      if (target && hasInvalidSourceTaxId(parsed[role], document.documentContour)) {
+        report.skipped.push(`${role}:${target.id}:invalidTaxId`);
+        continue;
+      }
       if (
         !target ||
         hasTaxConflict(sourceTaxId(parsed[role], document.documentContour), target.taxId)

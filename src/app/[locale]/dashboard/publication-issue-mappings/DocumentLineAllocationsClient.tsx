@@ -158,18 +158,22 @@ export function DocumentLineAllocationsClient({
     }
 
     startSavingTransition(async () => {
-      setMessage({ error: null, success: null });
-      const result = await saveDocumentLineAllocations({
-        documentId,
-        locale,
-        allocations: parsed.data,
-      });
-      if (result.errorKey) {
-        setMessage({ error: t(`messages.${result.errorKey}`), success: null });
-        return;
+      try {
+        setMessage({ error: null, success: null });
+        const result = await saveDocumentLineAllocations({
+          documentId,
+          locale,
+          allocations: parsed.data,
+        });
+        if (result.errorKey) {
+          setMessage({ error: t(`messages.${result.errorKey}`), success: null });
+          return;
+        }
+        setMessage({ error: null, success: t("messages.saved") });
+        router.refresh();
+      } catch {
+        setMessage({ error: t("messages.requestFailed"), success: null });
       }
-      setMessage({ error: null, success: t("messages.saved") });
-      router.refresh();
     });
   };
 

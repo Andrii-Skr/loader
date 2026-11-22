@@ -162,6 +162,44 @@ describe("parseUaInvoiceDocument", () => {
     },
   );
 
+  const scannedStockInvoice = `Рахунок № 77 від 2 липня 2031 р.
+Постачальник: ТОВ Альфа, код за ЄДРПОУ 12345678, ПН 123456789012
+ПОКУПЕЦЬ : ТОВ Бета
+Договир: № 7
+№o Код Товар Кількість Ціна без ПДВ Сума без ПДВ
+000000123 друк журналу А4 № 9 25 шt 2,00 50,00
+1
+Разом: 50,00
+Сума ПДВ: 10,00
+Всього з ПДВ: 60,00
+Всього найменувань 1, на суму 60,00 грн`;
+
+  it("reads a labelled fiscal ID and preserves a scanned row with a displaced ordinal", () => {
+    const parsed = parseUaInvoiceDocument(scannedStockInvoice);
+    expect(parsed.supplier.taxId).toBe("123456789012");
+    expect(parsed.recipient.name).toBe("ТОВ Бета");
+    expect(parsed.lineItems).toMatchObject([
+      {
+        lineNo: 1,
+        description: "друк журналу А4 № 9",
+        quantity: "25",
+        unitName: "шт",
+        unitPrice: "2.00",
+        lineBaseAmount: "50.00",
+        rawRowText: "000000123 друк журналу А4 № 9 25 шt 2,00 50,00\n1",
+      },
+    ]);
+    expect(parsed.reviewRequired).toBe(true);
+  });
+
+  it("does not recover a scanned table when its rows contradict the printed subtotal", () => {
+    const parsed = parseUaInvoiceDocument(
+      scannedStockInvoice.replace("Разом: 50,00", "Разом: 49,00"),
+    );
+    expect(parsed.lineItems.some((row) => row.lineNo === 1)).toBe(false);
+    expect(parsed.reviewRequired).toBe(true);
+  });
+
   it("preserves the calendar error when detecting a regular invoice", () => {
     const text = `Рахунок № 1 від 31 квітня 2026 р.
 Постачальник: ТОВ Альфа

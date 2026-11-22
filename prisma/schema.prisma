@@ -86,6 +86,7 @@ model Document {
   baseAmount        Decimal?              @map("base_amount") @db.Decimal(15, 2)
   currency          String                @default("UAH")
   rawText           String?               @map("raw_text") @db.Text
+  ocrDraft          Json?                 @map("ocr_draft")
   extractionStatus  DocumentStatus        @default(PENDING) @map("extraction_status")
   reviewRequired    Boolean               @default(false) @map("review_required")
   hasTaxInvoice     Boolean               @default(false) @map("has_tax_invoice")

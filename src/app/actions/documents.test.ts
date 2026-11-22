@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DocumentStatus } from "@/generated/prisma/client";
+import { DocumentStatus, Prisma } from "@/generated/prisma/client";
 import { PartySelectionRequired } from "@/lib/counterparties/service";
 import { InvalidDocumentDateError } from "@/lib/documents/date";
+import { readOcrDraft } from "@/lib/documents/ocr-draft";
 import { InvoiceDetectionError } from "@/lib/pdf/parser";
 
+const prepareInvoiceFilesMock = vi.hoisted(() => vi.fn());
 const resolvePartiesMock = vi.hoisted(() => vi.fn());
 const authMock = vi.hoisted(() => vi.fn());
 const saveUploadedFileMock = vi.hoisted(() => vi.fn());
@@ -23,6 +25,7 @@ const copyDocumentIssueMappingsMock = vi.hoisted(() => vi.fn());
 const selectInvoiceDocumentVersionMock = vi.hoisted(() => vi.fn());
 
 const prismaState = vi.hoisted(() => ({
+  transaction: vi.fn(),
   supplierFindUnique: vi.fn(),
   supplierFindFirst: vi.fn(),
   supplierFindMany: vi.fn(),
@@ -73,6 +76,8 @@ vi.mock("@/lib/pdf/parser", async () => {
   };
 });
 
+vi.mock("@/lib/pdf/split-invoices", () => ({ prepareInvoiceFiles: prepareInvoiceFilesMock }));
+
 vi.mock("@/lib/pdf/persist", () => ({
   ingestInvoiceDocument: ingestInvoiceDocumentMock,
   ingestVatInvoice: ingestVatInvoiceMock,
@@ -92,6 +97,7 @@ vi.mock("@/lib/documents/tax-coverage", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    $transaction: prismaState.transaction,
     user: {
       findUnique: prismaState.userFindUnique,
     },
@@ -152,6 +158,14 @@ describe("uploadInvoice", () => {
     rematchUncoveredTaxInvoicesForInvoiceMock.mockReset();
     copyDocumentIssueMappingsMock.mockReset();
     selectInvoiceDocumentVersionMock.mockReset();
+    prismaState.transaction.mockReset().mockImplementation(async (operation) =>
+      operation({
+        document: {
+          findFirst: prismaState.documentFindFirst,
+          create: prismaState.documentCreate,
+        },
+      }),
+    );
     prismaState.supplierFindUnique.mockReset();
     prismaState.supplierFindFirst.mockReset();
     prismaState.supplierFindMany.mockReset();
@@ -163,6 +177,7 @@ describe("uploadInvoice", () => {
     prismaState.documentFindUnique.mockReset();
     prismaState.userFindUnique.mockReset();
 
+    prepareInvoiceFilesMock.mockReset().mockResolvedValue(null);
     authMock.mockResolvedValue({
       user: { id: 7 },
     });
@@ -209,6 +224,145 @@ describe("uploadInvoice", () => {
       reviewRequired: false,
     },
   });
+  it("uploads separate invoices while preserving their source page ranges for confirmation", async () => {
+    const file = new File(["pdf"], "batch.pdf");
+    prepareInvoiceFilesMock.mockResolvedValue([
+      {
+        file: new File(["first"], "batch [1,2].pdf"),
+        extractedText: "first invoice",
+        sourcePages: [1, 2],
+        ocrEngine: "legacy",
+      },
+      {
+        file: new File(["second"], "batch [3].pdf"),
+        extractedText: "second invoice",
+        sourcePages: [3],
+        ocrEngine: "legacy",
+      },
+    ]);
+    detectAndParseDocumentMock.mockReturnValue({
+      ...detectedForPartyReview(),
+      contour: "RU",
+      parserVersion: "invoice-ru-pdf-v1",
+    });
+    const data = new FormData();
+    data.append("document", file);
+    const result = await uploadInvoice(data);
+    expect(result.successCount).toBe(2);
+    expect(result.results.map((item) => [item.sourceFileName, item.sourcePages])).toEqual([
+      ["batch.pdf", [1, 2]],
+      ["batch.pdf", [3]],
+    ]);
+    expect(ingestInvoiceDocumentMock).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ contour: "RU", rawText: "first invoice" }),
+    );
+    expect(ingestInvoiceDocumentMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ contour: "RU", rawText: "second invoice" }),
+    );
+    data.append("sourcePages", JSON.stringify([3]));
+    await uploadInvoice(data);
+    expect(prepareInvoiceFilesMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: "batch.pdf" }),
+      [3],
+    );
+  });
+
+  it("rejects unordered or repeated source pages before processing a PDF", async () => {
+    const data = new FormData();
+    data.append("document", new File(["pdf"], "batch.pdf"));
+    data.append("sourcePages", JSON.stringify([2, 1]));
+    expect((await uploadInvoice(data)).errorKey).toBe("invalidInput");
+    expect(prepareInvoiceFilesMock).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 2] as const)(
+    "keeps extraction disagreement in review when persisting document type %s",
+    async (documentTypeId) => {
+      const original = detectedForPartyReview();
+      detectAndParseDocumentMock.mockReturnValue({ ...original, documentTypeId });
+      prepareInvoiceFilesMock.mockResolvedValue([
+        {
+          file: new File(["pdf"], "uncertain.pdf"),
+          extractedText: "unaltered OCR text",
+          reviewRequired: true,
+          ocrEngine: "legacy",
+        },
+      ]);
+      const data = new FormData();
+      data.append("document", new File(["pdf"], "uncertain.pdf"));
+      // A client field cannot suppress server-derived extraction diagnostics.
+      data.append("forceReview", "false");
+      const result = await uploadInvoice(data);
+      expect(result.successCount).toBe(1);
+      expect(resolvePartiesMock).toHaveBeenCalledWith(
+        expect.objectContaining({ reviewRequired: true }),
+        "UA",
+        undefined,
+      );
+      if (documentTypeId === 1) {
+        expect(ingestVatInvoiceMock).toHaveBeenCalledWith(
+          expect.objectContaining({ rawText: "unaltered OCR text", forceReview: true }),
+        );
+      } else {
+        expect(ingestInvoiceDocumentMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            rawText: "unaltered OCR text",
+            parsed: expect.objectContaining({ reviewRequired: true }),
+          }),
+        );
+      }
+      expect(original.parsed.reviewRequired).toBe(false);
+    },
+  );
+
+  it.each([1, 2] as const)(
+    "keeps a parsed Rust result under review for document type %s",
+    async (documentTypeId) => {
+      const original = detectedForPartyReview();
+      detectAndParseDocumentMock.mockReturnValue({ ...original, documentTypeId });
+      const file = new File(["pdf"], "rust.pdf", { type: "application/pdf" });
+      prepareInvoiceFilesMock.mockResolvedValue([
+        { file, extractedText: "Rust OCR text", ocrEngine: "rust", reviewRequired: true },
+      ]);
+      ingestVatInvoiceMock.mockResolvedValue({
+        id: 501,
+        extractionStatus: DocumentStatus.NEEDS_REVIEW,
+        reviewRequired: true,
+      });
+      ingestInvoiceDocumentMock.mockResolvedValue({
+        id: 501,
+        extractionStatus: DocumentStatus.NEEDS_REVIEW,
+        reviewRequired: true,
+      });
+      const data = new FormData();
+      data.append("document", file);
+
+      const result = await uploadInvoice(data);
+
+      expect(result.successCount).toBe(1);
+      expect(result.results[0]).toMatchObject({ errorKey: null, reviewRequired: true });
+      expect(extractPdfTextMock).not.toHaveBeenCalled();
+      expect(detectAndParseDocumentMock).toHaveBeenCalledWith("Rust OCR text");
+      if (documentTypeId === 1) {
+        expect(ingestVatInvoiceMock).toHaveBeenCalledWith(
+          expect.objectContaining({ rawText: "Rust OCR text", forceReview: true }),
+        );
+      } else {
+        expect(ingestInvoiceDocumentMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            rawText: "Rust OCR text",
+            parsed: expect.objectContaining({ reviewRequired: true }),
+          }),
+        );
+      }
+      expect(autoMatchTaxInvoiceMock).not.toHaveBeenCalled();
+      expect(rematchUncoveredTaxInvoicesForInvoiceMock).not.toHaveBeenCalled();
+      expect(original.parsed.reviewRequired).toBe(false);
+    },
+  );
+
   it("requests a counterparty choice without storing a document or counting a failure", async () => {
     detectAndParseDocumentMock.mockReturnValue(detectedForPartyReview());
     const question = {
@@ -251,6 +405,93 @@ describe("uploadInvoice", () => {
     data.set("partyChoices", '{"recipient":{"mode":"existing","id":5}}');
     data.append("document", new File(["pdf"], "two.pdf"));
     expect((await uploadInvoice(data)).errorKey).toBe("invalidInput");
+    expect(saveUploadedFileMock).not.toHaveBeenCalled();
+  });
+
+  const packetConfirmation = () => {
+    const parts = [1, 2, 3].map((page) => ({
+      file: new File([`invoice ${page}`], `batch [${page}].pdf`),
+      extractedText: `invoice ${page}`,
+      sourcePages: [page],
+      ocrEngine: "rust",
+    }));
+    prepareInvoiceFilesMock.mockResolvedValue(parts);
+    detectAndParseDocumentMock.mockImplementation((text: string) => {
+      const document = detectedForPartyReview();
+      return { ...document, parsed: { ...document.parsed, documentNumber: text.at(-1) } };
+    });
+    const choices = { supplier: { mode: "existing", id: 101 } };
+    const data = new FormData();
+    data.set("document", new File(["packet"], "batch.pdf"));
+    data.set("sourcePages", "[2]");
+    data.set("partyChoices", JSON.stringify(choices));
+    data.set("retrySourcePages", "[[1],[3]]");
+    return { data, choices };
+  };
+
+  it("confirms the selected invoice first and independently rematches the remaining packet", async () => {
+    const { data, choices } = packetConfirmation();
+    const question = {
+      role: "supplier" as const,
+      sourceName: "Different supplier",
+      sourceTaxId: null,
+      suggestedName: "Different supplier",
+      options: [],
+    };
+    resolvePartiesMock.mockImplementation(async (parsed) => {
+      if (parsed.documentNumber === "3") throw new PartySelectionRequired([question]);
+      return {
+        supplier: { id: 101, name: "Supplier", taxId: "12345678" },
+        recipient: { id: 102, name: "Recipient", taxId: "name:recipient" },
+      };
+    });
+
+    const result = await uploadInvoice(data);
+
+    expect(result.successCount).toBe(2);
+    expect(result.failedCount).toBe(0);
+    expect(result.results.map((item) => [item.sourcePages, item.errorKey])).toEqual([
+      [[2], null],
+      [[1], null],
+      [[3], "partySelectionRequired"],
+    ]);
+    expect(
+      resolvePartiesMock.mock.calls.map(([parsed, _, options]) => [parsed.documentNumber, options]),
+    ).toEqual([
+      ["2", choices],
+      ["1", undefined],
+      ["3", undefined],
+    ]);
+    expect(ingestInvoiceDocumentMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves sibling invoices untouched while the selected invoice needs more input", async () => {
+    const { data } = packetConfirmation();
+    resolvePartiesMock.mockRejectedValueOnce(new PartySelectionRequired([]));
+    const result = await uploadInvoice(data);
+    expect(result.results.map((item) => [item.sourcePages, item.errorKey])).toEqual([
+      [[2], "partySelectionRequired"],
+    ]);
+    expect(resolvePartiesMock).toHaveBeenCalledTimes(1);
+    expect(ingestInvoiceDocumentMock).not.toHaveBeenCalled();
+  });
+
+  it("does not retry an invoice omitted from the packet confirmation", async () => {
+    const { data } = packetConfirmation();
+    data.set("retrySourcePages", "[[3]]");
+    const result = await uploadInvoice(data);
+    expect(result.results.map((item) => item.sourcePages)).toEqual([[2], [3]]);
+    expect(ingestInvoiceDocumentMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects overlapping or unknown retry page groups before saving any document", async () => {
+    const { data } = packetConfirmation();
+    data.set("retrySourcePages", "[[1,2]]");
+    expect((await uploadInvoice(data)).errorKey).toBe("invalidInput");
+    expect(prepareInvoiceFilesMock).not.toHaveBeenCalled();
+
+    data.set("retrySourcePages", "[[1,3]]");
+    expect((await uploadInvoice(data)).results[0]?.errorKey).toBe("pdfReadFailed");
     expect(saveUploadedFileMock).not.toHaveBeenCalled();
   });
 
@@ -355,6 +596,61 @@ describe("uploadInvoice", () => {
     expect(ingestVatInvoiceMock.mock.invocationCallOrder[0]).toBeLessThan(
       retireDocumentForNewVersionMock.mock.invocationCallOrder[0] ?? 0,
     );
+  });
+
+  it("stages a Rust tax invoice revision without retiring or rematching the active version", async () => {
+    detectAndParseDocumentMock.mockReturnValue({
+      ...detectedForPartyReview(),
+      documentTypeId: 1,
+      parserVersion: "vat-invoice-ua-v1",
+    });
+    const file = new File(["pdf"], "replacement.pdf", { type: "application/pdf" });
+    prepareInvoiceFilesMock.mockResolvedValue([
+      { file, extractedText: "Rust tax invoice", ocrEngine: "rust", reviewRequired: true },
+    ]);
+    prismaState.documentFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      id: 500,
+      sourceFileName: "current.pdf",
+      documentNumber: "1",
+      documentDate: new Date("2026-01-01"),
+      totalAmount: "12.00",
+      currency: "UAH",
+      documentContour: "UA",
+      revision: 1,
+      isCurrent: true,
+      supplier: { name: "Supplier" },
+      recipient: { name: "Recipient" },
+    });
+    const data = new FormData();
+    data.append("document", file);
+
+    const result = await uploadInvoice(data);
+
+    expect(result).toMatchObject({
+      successCount: 1,
+      replacementCount: 0,
+      results: [
+        {
+          errorKey: null,
+          reviewRequired: true,
+          replacedDocumentId: null,
+          versionSelection: { previous: { id: 500 }, uploaded: { id: 501 } },
+        },
+      ],
+    });
+    expect(prismaState.documentCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        documentTypeId: 1,
+        isCurrent: false,
+        revision: 2,
+        supersedesId: 500,
+      }),
+    });
+    expect(ingestVatInvoiceMock).toHaveBeenCalledWith(
+      expect.objectContaining({ documentId: 501, forceReview: true }),
+    );
+    expect(retireDocumentForNewVersionMock).not.toHaveBeenCalled();
+    expect(autoMatchTaxInvoiceMock).not.toHaveBeenCalled();
   });
 
   it("keeps the current tax invoice active when its replacement fails to ingest", async () => {
@@ -835,6 +1131,141 @@ describe("uploadInvoice", () => {
         sourceFileName: "unknown.pdf",
       }),
     });
+  });
+
+  it("saves unparsed Rust text for review and deduplicates a repeated upload by content hash", async () => {
+    const file = new File(["pdf"], "unparsed-rust.pdf", { type: "application/pdf" });
+    prepareInvoiceFilesMock.mockResolvedValue([
+      { file, extractedText: "Recognized Rust text", ocrEngine: "rust", reviewRequired: true },
+    ]);
+    detectAndParseDocumentMock.mockImplementation(() => {
+      throw new InvoiceDetectionError("documentContourUnknown", "Unknown document");
+    });
+    let savedHash: string | null = null;
+    prismaState.documentFindFirst.mockImplementation(async ({ where }) =>
+      savedHash !== null && where.contentHash === savedHash ? { id: 501, isCurrent: true } : null,
+    );
+    prismaState.documentCreate.mockImplementation(async ({ data }) => {
+      savedHash = data.contentHash;
+      return { id: 501 };
+    });
+    const data = new FormData();
+    data.append("document", file);
+
+    const first = await uploadInvoice(data);
+    const repeated = await uploadInvoice(data);
+
+    expect(first.successCount).toBe(1);
+    expect(first.results[0]).toMatchObject({ errorKey: null, reviewRequired: true });
+    expect(prismaState.transaction).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ isolationLevel: "Serializable" }),
+    );
+    expect(prismaState.documentCreate).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({
+        sourceFileName: "unparsed-rust.pdf",
+        rawText: "Recognized Rust text",
+        contentHash: expect.stringMatching(/^[0-9a-f]{64}$/u),
+        extractionStatus: DocumentStatus.NEEDS_REVIEW,
+        reviewRequired: true,
+      }),
+    });
+    expect(repeated).toMatchObject({ successCount: 0, duplicateCount: 1 });
+    expect(repeated.results[0]?.errorKey).toBe("duplicateDocument");
+    expect(unlinkMock).toHaveBeenCalledExactlyOnceWith("/tmp/doc.pdf");
+    expect(resolvePartiesMock).not.toHaveBeenCalled();
+    expect(ingestInvoiceDocumentMock).not.toHaveBeenCalled();
+    expect(ingestVatInvoiceMock).not.toHaveBeenCalled();
+  });
+
+  it("retries a serialization conflict before saving an unparsed Rust document", async () => {
+    const file = new File(["pdf"], "retry.pdf", { type: "application/pdf" });
+    prepareInvoiceFilesMock.mockResolvedValue([
+      { file, extractedText: "Recognized text", ocrEngine: "rust", reviewRequired: true },
+    ]);
+    detectAndParseDocumentMock.mockImplementation(() => {
+      throw new InvoiceDetectionError("documentContourUnknown", "Unknown document");
+    });
+    prismaState.transaction.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("Serialization conflict", {
+        code: "P2034",
+        clientVersion: "test",
+      }),
+    );
+    const data = new FormData();
+    data.append("document", file);
+
+    const result = await uploadInvoice(data);
+
+    expect(result).toMatchObject({
+      successCount: 1,
+      results: [{ errorKey: null, reviewRequired: true }],
+    });
+    expect(prismaState.transaction).toHaveBeenCalledTimes(2);
+    expect(prismaState.documentCreate).toHaveBeenCalledTimes(1);
+    expect(unlinkMock).not.toHaveBeenCalled();
+  });
+
+  it("imports table rows even if the Rust invoice header cannot be parsed", async () => {
+    const file = new File(["test"], "table.pdf", { type: "application/pdf" });
+    const extractedText = [
+      "Поставщик: неизвестно",
+      "\tЖурнал №1\tшт\t12\t\t60,00",
+      "2\tЖурнал №2\tшт\t\t5,00\t60,00",
+    ].join("\n");
+    prepareInvoiceFilesMock.mockResolvedValue([{ file, extractedText, ocrEngine: "rust" }]);
+    detectAndParseDocumentMock.mockImplementation(() => {
+      throw new InvoiceDetectionError("documentContourUnknown", "Unknown document");
+    });
+    const data = new FormData();
+    data.append("document", file);
+
+    expect(await uploadInvoice(data)).toMatchObject({ successCount: 1, failedCount: 0 });
+    const saved = prismaState.documentCreate.mock.calls[0]?.[0].data;
+    expect(readOcrDraft(saved.ocrDraft)?.rows).toMatchObject([
+      { sourceLineNo: null, values: { quantity: "12", unitPrice: null, lineBaseAmount: "60.00" } },
+      { sourceLineNo: 2, values: { quantity: null, unitPrice: "5.00", lineBaseAmount: "60.00" } },
+    ]);
+  });
+
+  it("saves a scanned draft with all rows when only one counterparty could be identified", async () => {
+    const file = new File(["test"], "unknown-recipient.pdf", { type: "application/pdf" });
+    prepareInvoiceFilesMock.mockResolvedValue([{ file, extractedText: "raw", ocrEngine: "rust" }]);
+    const detected = detectedForPartyReview();
+    detectAndParseDocumentMock.mockReturnValue({
+      ...detected,
+      parsed: {
+        ...detected.parsed,
+        incompleteLineItems: [
+          {
+            lineNo: 1,
+            description: "first row",
+            unitName: null,
+            quantity: "10",
+            unitPrice: null,
+            vatRate: null,
+            lineBaseAmount: "10.00",
+            lineVatAmount: "2.00",
+            lineTotalAmount: "12.00",
+            rawRowText: "first row raw",
+          },
+        ],
+      },
+    });
+    resolvePartiesMock.mockRejectedValue(
+      new PartySelectionRequired([], { supplier: { id: 10, name: "Supplier", taxId: "12345678" } }),
+    );
+    const data = new FormData();
+    data.append("document", file);
+
+    expect(await uploadInvoice(data)).toMatchObject({ successCount: 1, failedCount: 0 });
+    const saved = prismaState.documentCreate.mock.calls[0]?.[0].data;
+    expect(saved).toMatchObject({ documentNumber: "1", extractionStatus: "NEEDS_REVIEW" });
+    expect(readOcrDraft(saved.ocrDraft)).toMatchObject({
+      suggestedParties: { supplierId: 10 },
+      rows: [{ rawRowText: "first row raw", values: { unitPrice: null } }],
+    });
+    expect(unlinkMock).not.toHaveBeenCalled();
   });
 
   it("returns a translated error key for an invalid calendar date", async () => {

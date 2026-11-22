@@ -36,19 +36,23 @@ export function TaxCoverageQueueClient({
 
   const confirm = (taxInvoiceDocumentId: number, invoiceDocumentId: number) => {
     startTransition(async () => {
-      const result = await confirmTaxInvoiceCoverage({
-        taxInvoiceDocumentId,
-        invoiceDocumentId,
-        locale,
-      });
+      try {
+        const result = await confirmTaxInvoiceCoverage({
+          taxInvoiceDocumentId,
+          invoiceDocumentId,
+          locale,
+        });
 
-      if (result.errorKey) {
+        if (result.errorKey) {
+          setError(labels.error);
+          return;
+        }
+
+        setError(null);
+        setCompleted((current) => new Set(current).add(taxInvoiceDocumentId));
+      } catch {
         setError(labels.error);
-        return;
       }
-
-      setError(null);
-      setCompleted((current) => new Set(current).add(taxInvoiceDocumentId));
     });
   };
 

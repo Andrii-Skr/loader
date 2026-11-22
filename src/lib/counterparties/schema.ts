@@ -12,6 +12,7 @@ export const partyChoicesSchema = z.object({
 });
 export type PartyChoices = z.infer<typeof partyChoicesSchema>;
 export type PartyChoice = z.infer<typeof partyChoiceSchema>;
+export const maxPartyRetryGroups = 100;
 export type PartyOption = { id: number; name: string; taxId: string };
 export type PartyQuestion = {
   role: PartyRole;

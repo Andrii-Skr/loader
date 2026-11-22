@@ -672,19 +672,23 @@ function ParsedValueTooltip({
 
   const handleLoadAll = () => {
     startLoadingAllTransition(async () => {
-      setLoadErrorKey(null);
+      try {
+        setLoadErrorKey(null);
 
-      const result = await loadPublicationIssueOccurrences({
-        locale,
-        publicationIssueId,
-      });
+        const result = await loadPublicationIssueOccurrences({
+          locale,
+          publicationIssueId,
+        });
 
-      if (result.errorKey) {
-        setLoadErrorKey(result.errorKey);
-        return;
+        if (result.errorKey) {
+          setLoadErrorKey(result.errorKey);
+          return;
+        }
+
+        setAllOccurrences(result.occurrences);
+      } catch {
+        setLoadErrorKey("requestFailed");
       }
-
-      setAllOccurrences(result.occurrences);
     });
   };
 

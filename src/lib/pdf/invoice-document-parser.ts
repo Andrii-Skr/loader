@@ -1,13 +1,10 @@
 import { validateDocumentDate } from "@/lib/documents/date";
 import { needsInvoiceReview } from "@/lib/pdf/integrity";
-// The package entry point selects the ESM build in Turbopack. That build
-// decodes legacy CP1251 XLS strings incorrectly, so use SheetJS' Node/CJS
-// build explicitly for server-side invoice parsing.
-import * as XLSX from "xlsx/xlsx.js";
-
 import { canonicalizeIssueNumber, parsePublicationIssueDescriptionUaV1 } from "@/lib/pdf/parser-ua";
 import { normalizeMoney, normalizeSpaces } from "@/lib/pdf/shared";
+import { XLSX } from "@/lib/pdf/spreadsheet";
 import type { ParsedLineItem, ParsedVatInvoice } from "@/lib/pdf/types";
+import { recoverUaPaymentRows } from "@/lib/pdf/ua-payment-rows";
 
 export class InvoiceDocumentParseError extends Error {
   constructor(message: string) {
@@ -73,24 +70,26 @@ const parseUaDate = (value: string): string => {
 };
 
 const findTaxId = (value: string): string | null =>
-  value.match(/ІПН\s*(\d{10,12})/iu)?.[1] ??
+  value.match(/(?<!\p{L})[ІI]ПН\s*:?\s*(\d{10,12})(?!\d)/iu)?.[1] ??
+  value.match(
+    /ЄДРПОУ[ \t]*:?\s*\d{8,12}[ \t]*[,;][ \t]*ПН[ \t]*:?[ \t]*(\d{10,12})(?!\d)/iu,
+  )?.[1] ??
   value.match(/(?:ЄДРПОУ|Код)\s*(?:за\s+ЄДРПОУ\s*)?(\d{8,12})/iu)?.[1] ??
   null;
 
-const findParty = (text: string, labels: string[], endLabels: string[]) => {
-  const label = labels.find((item) => text.includes(item));
-
+const findParty = (text: string, labelPattern: RegExp, end: RegExp) => {
+  const label = labelPattern.exec(text);
   if (!label) {
     return { name: "", taxId: null };
   }
 
-  const start = text.indexOf(label) + label.length;
+  const start = label.index + label[0].length;
   const after = text.slice(start);
-  const endIndexes = endLabels
-    .map((endLabel) => after.indexOf(endLabel))
-    .filter((index) => index >= 0);
-  const block = after.slice(0, endIndexes.length > 0 ? Math.min(...endIndexes) : 900);
-  const name = normalizeSpaces(block.split(/(?:п\/р|р\/р|код за|ІПН|Договір:|Тел\.:)/iu)[0] ?? "");
+  const endIndex = after.search(end);
+  const block = after.slice(0, endIndex < 0 ? 900 : endIndex);
+  const name = normalizeSpaces(
+    block.split(/(?:[прp]\s*\/\s*[рp]|код\s+за|[ІI]ПН|Догов[іи]р\s*:|Тел\.?\s*:)/iu)[0] ?? "",
+  );
 
   return { name, taxId: findTaxId(block) };
 };
@@ -222,10 +221,18 @@ export const parseUaInvoiceDocument = (rawText: string): ParsedVatInvoice => {
   const actParties = isServiceAct ? parseActFooterParties(text) : null;
   let supplier =
     actParties?.supplier ??
-    findParty(text, ["Постачальник:", "Виконавець:"], ["Покупець:", "Замовник:", "Договір:"]);
+    findParty(
+      text,
+      /(?<!\p{L})(?:Постачальник|Виконавець)[ \t]*:/iu,
+      /Покупець\s*:|Замовник\s*:|Догов[іи]р\s*:/iu,
+    );
   let recipient =
     actParties?.recipient ??
-    findParty(text, ["Покупець:", "Замовник:"], ["Договір:", "№ Товари", "№ Найменування"]);
+    findParty(
+      text,
+      /(?<!\p{L})(?:Покупець|Замовник)[ \t]*:/iu,
+      /Догов[іи]р\s*:|№[оo$°]*\s+(?:Код\s+|Номер\s+замовлення\s+Дата\s+замовлення\s+)?(?:Товар|Найменування)/iu,
+    );
   if (!supplier.name) {
     const match = text.match(
       /представник Виконавця\s+(.+?)\s+(?:Генеральний\s+директор|Директор)/iu,
@@ -238,7 +245,7 @@ export const parseUaInvoiceDocument = (rawText: string): ParsedVatInvoice => {
     recipient = { name: normalizeSpaces(match?.[1] ?? ""), taxId: null };
   }
 
-  const lineItems = parseInvoiceLines(text);
+  const originalRows = parseInvoiceLines(text);
   // Discount layouts contain subtotal, discount and final base on the same line.
   const summary = text.match(/(?:Всього:|Разом:|Разом без ПДВ:)\s*([\d\s,.]+)/iu)?.[1];
   const baseAmount = summary?.match(/(?:\d{1,3}(?:[ \u00a0]\d{3})+|\d+)[,.]\d{2}/gu)?.at(-1);
@@ -252,6 +259,16 @@ export const parseUaInvoiceDocument = (rawText: string): ParsedVatInvoice => {
     throw new InvoiceDocumentParseError("Field not found: invoice parties or total");
   }
 
+  const reviewRequired = needsInvoiceReview(
+    { lineItems: originalRows, totalAmount, vatAmount, baseAmount: normalizedBaseAmount },
+    { lineVatAvailable: false },
+  );
+  const recoveredRows =
+    !isServiceAct && reviewRequired ? recoverUaPaymentRows(text, normalizedBaseAmount) : null;
+  const lineItems = recoveredRows
+    ? recoveredRows.map((row) => ({ ...emptyLineItem(row), rawRowText: row.rawRowText }))
+    : originalRows;
+
   return {
     documentType: normalizeSpaces(header[1]),
     documentNumber: normalizeSpaces(header[2]),
@@ -263,10 +280,7 @@ export const parseUaInvoiceDocument = (rawText: string): ParsedVatInvoice => {
     baseAmount: normalizedBaseAmount,
     lineItems,
     rawText,
-    reviewRequired: needsInvoiceReview(
-      { lineItems, totalAmount, vatAmount, baseAmount: normalizedBaseAmount },
-      { lineVatAvailable: false },
-    ),
+    reviewRequired,
   };
 };
 

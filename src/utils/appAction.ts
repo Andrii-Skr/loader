@@ -1,6 +1,6 @@
 import type { UserRole } from "@/generated/prisma/client";
 import type { Session } from "next-auth";
-import type { SafeParseReturnType } from "zod";
+import type { ZodSafeParseResult } from "zod";
 
 import { auth } from "@/auth";
 
@@ -10,7 +10,7 @@ type ActionContext = {
 };
 
 export type AppActionSchema<TInput, TParsed> = {
-  safeParse: (input: TInput) => SafeParseReturnType<TInput, TParsed>;
+  safeParse: (input: TInput) => ZodSafeParseResult<TParsed>;
 };
 
 export type AppActionAbort<TResult> = {

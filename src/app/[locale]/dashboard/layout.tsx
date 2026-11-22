@@ -1,7 +1,8 @@
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import type { ReactNode } from "react";
 
-import { auth, signOut } from "@/auth";
+import { logout } from "@/app/actions/auth";
+import { auth } from "@/auth";
 import { HeaderControls } from "@/components/layout/header-controls";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -29,10 +30,10 @@ export default async function LocalizedDashboardLayout({
     return null;
   }
 
-  const userLabel = user.name ?? user.login ?? "Unknown";
   const roleLabel = (user.role ?? "OPERATOR").toLowerCase();
 
   const common = await getTranslations({ locale, namespace: "Common" });
+  const userLabel = user.name ?? user.login ?? common("unknownUser");
 
   return (
     <div style={{ minHeight: "100vh", padding: "24px 0 40px" }}>
@@ -84,12 +85,7 @@ export default async function LocalizedDashboardLayout({
             ) : null}
             <div className="header-control header-control--action">
               <div className="header-control__segmented header-control__segmented--action">
-                <form
-                  action={async () => {
-                    "use server";
-                    await signOut({ redirectTo: `/${locale}/login` });
-                  }}
-                >
+                <form action={logout.bind(null, locale)}>
                   <Button
                     className="header-control__chip header-control__chip--action"
                     type="submit"

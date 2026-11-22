@@ -15,6 +15,7 @@ const transactionState = vi.hoisted(() => ({
       findMany: vi.fn(),
       findUnique: vi.fn(),
       count: vi.fn(),
+      deleteMany: vi.fn(),
       create: vi.fn(),
     },
     document: {
@@ -43,6 +44,7 @@ import {
   assignTaxInvoiceCoverage,
   deleteDocumentWithCoverageRefresh,
   getTaxCoverageCandidates,
+  invalidateDocumentCoverage,
   rematchUncoveredTaxInvoicesForInvoice,
 } from "@/lib/documents/tax-coverage";
 
@@ -63,6 +65,79 @@ describe("getTaxCoverageCandidates", () => {
     transactionState.tx.document.findUnique.mockReset();
     transactionState.tx.document.update.mockReset();
     transactionState.tx.document.updateMany.mockReset();
+  });
+
+  it("excludes tax documents pending operator review before searching candidates", async () => {
+    prismaState.documentFindUnique.mockResolvedValue({
+      documentTypeId: 1,
+      isCurrent: true,
+      supplierId: 1,
+      recipientId: 2,
+      reviewRequired: true,
+    });
+    expect(await getTaxCoverageCandidates(10)).toEqual([]);
+    expect(prismaState.documentFindMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects an active OCR draft even if the review flag is inconsistent", async () => {
+    prismaState.documentFindUnique.mockResolvedValue({
+      documentTypeId: 1,
+      isCurrent: true,
+      supplierId: 1,
+      recipientId: 2,
+      reviewRequired: false,
+      ocrDraft: { version: 1, rows: [] },
+    });
+    expect(await getTaxCoverageCandidates(10)).toEqual([]);
+    expect(prismaState.documentFindMany).not.toHaveBeenCalled();
+  });
+
+  it("does not rematch an invoice with an active OCR draft", async () => {
+    prismaState.documentFindUnique.mockResolvedValue({
+      documentTypeId: 2,
+      isCurrent: true,
+      reviewRequired: false,
+      ocrDraft: { version: 1, rows: [] },
+    });
+    await rematchUncoveredTaxInvoicesForInvoice(20);
+    expect(prismaState.documentFindMany).not.toHaveBeenCalled();
+  });
+
+  it("only searches confirmed invoice candidates", async () => {
+    prismaState.documentFindUnique.mockResolvedValue({
+      documentTypeId: 1,
+      isCurrent: true,
+      supplierId: 1,
+      recipientId: 2,
+      reviewRequired: false,
+      lineItems: [],
+    });
+    prismaState.documentFindMany.mockResolvedValue([]);
+    await getTaxCoverageCandidates(10);
+    expect(prismaState.documentFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          reviewRequired: false,
+          ocrDraft: { equals: Prisma.DbNull },
+        }),
+      }),
+    );
+  });
+
+  it("removes obsolete links and resets coverage status after a correction", async () => {
+    transactionState.tx.documentTaxCoverage.findMany.mockResolvedValue([
+      { invoiceDocumentId: 20, taxInvoiceDocumentId: 10 },
+    ]);
+    transactionState.tx.document.findUnique.mockResolvedValue(null);
+    transactionState.tx.document.findMany.mockResolvedValue([{ id: 10 }]);
+    expect(await invalidateDocumentCoverage(transactionState.tx as never, 20)).toEqual([10]);
+    expect(transactionState.tx.documentTaxCoverage.deleteMany).toHaveBeenCalledWith({
+      where: { OR: [{ invoiceDocumentId: 20 }, { taxInvoiceDocumentId: 20 }] },
+    });
+    expect(transactionState.tx.document.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: [10] } },
+      data: { taxCoverageStatus: TaxCoverageStatus.NO_CANDIDATES },
+    });
   });
 
   it("rechecks current uncovered tax invoices after an invoice is uploaded", async () => {
@@ -399,6 +474,15 @@ describe("assignTaxInvoiceCoverage", () => {
       where: { id: 10 },
       data: { taxCoverageStatus: TaxCoverageStatus.MATCHED },
     });
+  });
+
+  it.each([10, 20])("rejects coverage when document %i still has an OCR draft", async (draftId) => {
+    transactionState.tx.document.findUnique.mockImplementation(async ({ where }) => ({
+      ...(where.id === 10 ? taxInvoice : invoice),
+      ...(where.id === draftId ? { ocrDraft: { version: 1, rows: [] } } : {}),
+    }));
+    await expect(assignTaxInvoiceCoverage(input)).rejects.toThrow("can no longer be linked");
+    expect(transactionState.tx.documentTaxCoverage.create).not.toHaveBeenCalled();
   });
 
   it("rechecks the remaining quantity after a conflict instead of reusing stale validation", async () => {

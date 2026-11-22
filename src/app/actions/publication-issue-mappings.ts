@@ -445,12 +445,19 @@ export const savePublicationIssueMappingRegistry = async (
           issueMatchesWithDocument.length > 0
             ? await Promise.all(
                 issueMatchesWithDocument.map(async (issueMatch) => {
+                  if (issueMatch.documentId) {
+                    const document = await tx.document.findUnique({
+                      where: { id: issueMatch.documentId },
+                      select: { ocrDraft: true },
+                    });
+                    if (!document || document.ocrDraft != null) return { ok: false as const };
+                  }
                   const specialDocuments = await tx.specialDocument.findMany({
                     where: {
                       publicationIssueId: issueMatch.publicationIssueId,
                       ...(issueMatch.documentId
                         ? { documentId: issueMatch.documentId }
-                        : { document: { isCurrent: true } }),
+                        : { document: { isCurrent: true, ocrDraft: { equals: Prisma.DbNull } } }),
                     },
                     select: {
                       id: true,
@@ -873,7 +880,12 @@ export const saveDocumentLineAllocations = async (
         payloads.push({ specialDocumentId: allocation.specialDocumentId, details });
       }
 
-      await runMappingTransaction(async (tx) => {
+      const saved = await runMappingTransaction(async (tx) => {
+        const document = await tx.document.findUnique({
+          where: { id: parsedInput.documentId },
+          select: { ocrDraft: true },
+        });
+        if (!document || document.ocrDraft != null) return false;
         for (const payload of payloads) {
           const primary = payload.details[0];
           await tx.specialDocumentExternalMatch.deleteMany({
@@ -899,7 +911,9 @@ export const saveDocumentLineAllocations = async (
             },
           });
         }
+        return true;
       });
+      if (!saved) return { errorKey: "validationFailed" };
 
       revalidatePath(`/${parsedInput.locale}/dashboard`, "layout");
       revalidatePath(`/${parsedInput.locale}/dashboard/documents/${parsedInput.documentId}`);

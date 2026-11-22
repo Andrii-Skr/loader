@@ -5,12 +5,13 @@ const ExactDecimal = Decimal.clone({ precision: 40, rounding: Decimal.ROUND_HALF
 type InvoiceAmounts = Pick<
   ParsedVatInvoice,
   "lineItems" | "baseAmount" | "vatAmount" | "totalAmount"
->;
+> & { incompleteLineItems?: readonly unknown[] };
 
 export const needsInvoiceReview = (
   invoice: InvoiceAmounts,
   options: { lineVatAvailable?: boolean; baseAmountIsSubtotal?: boolean } = {},
 ): boolean => {
+  if (invoice.incompleteLineItems?.length) return true;
   if (invoice.lineItems.length === 0) return true;
   const money = (value: string) => {
     const amount = new ExactDecimal(value);

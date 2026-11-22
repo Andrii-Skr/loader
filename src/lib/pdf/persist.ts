@@ -1,15 +1,13 @@
 import { DocumentStatus, Prisma } from "@/generated/prisma/client";
 import { parseDocumentDate } from "@/lib/documents/date";
+import { createOcrDraft } from "@/lib/documents/ocr-draft";
 
 import { type ResolvedParties, resolveCounterparties } from "@/lib/counterparties/service";
 import { needsInvoiceReview } from "@/lib/pdf/integrity";
-import {
-  type DocumentContour,
-  getInvoiceParserByContour,
-  normalizeLookupKey,
-} from "@/lib/pdf/parser";
+import { type DocumentContour, getInvoiceParserByContour } from "@/lib/pdf/parser";
 import { parsePublicationIssueDescriptionRuV1 } from "@/lib/pdf/parser-ru";
 import { parsePublicationIssueDescriptionUaV1 } from "@/lib/pdf/parser-ua";
+import { ensurePublicationIssue } from "@/lib/pdf/publication-issue";
 import type { ParsedPublicationIssue, ParsedVatInvoice } from "@/lib/pdf/types";
 import { prisma } from "@/lib/prisma";
 
@@ -28,7 +26,9 @@ type IngestVatInvoiceInput = {
   rawText: string;
   contour: DocumentContour;
   parserOverride?: DocumentParser;
+  parsedInvoice?: ParsedVatInvoice;
   resolvedParties?: ResolvedParties;
+  forceReview?: boolean;
 };
 
 export const ingestVatInvoice = async ({
@@ -36,10 +36,12 @@ export const ingestVatInvoice = async ({
   rawText,
   contour,
   parserOverride,
+  parsedInvoice,
   resolvedParties,
+  forceReview = false,
 }: IngestVatInvoiceInput) => {
   const parser = parserOverride ?? getInvoiceParserByContour(contour);
-  const parsed = parser.parse(rawText);
+  const parsed = parsedInvoice ?? parser.parse(rawText);
   const documentDate = parseDocumentDate(parsed.documentDate);
   const parties = resolvedParties ?? (await resolveCounterparties(parsed, contour));
 
@@ -50,6 +52,32 @@ export const ingestVatInvoice = async ({
     await tx.specialDocument.deleteMany({
       where: { documentId },
     });
+
+    if (parsed.incompleteLineItems?.length) {
+      const draft = createOcrDraft([...parsed.lineItems, ...parsed.incompleteLineItems]);
+      return tx.document.update({
+        where: { id: documentId },
+        data: {
+          documentContour: contour,
+          parserVersion: parser.parserVersion,
+          documentType: parsed.documentType,
+          documentNumber: parsed.documentNumber,
+          documentDate,
+          supplierId: supplier.id,
+          recipientId: recipient.id,
+          currency: getCurrencyByContour(contour),
+          totalAmount: new Prisma.Decimal(parsed.totalAmount),
+          vatAmount: parsed.vatAmount === null ? null : new Prisma.Decimal(parsed.vatAmount),
+          baseAmount: parsed.baseAmount === null ? null : new Prisma.Decimal(parsed.baseAmount),
+          rawText,
+          ocrDraft: draft,
+          extractionStatus: DocumentStatus.NEEDS_REVIEW,
+          reviewRequired: true,
+          extractedAt: new Date(),
+        },
+        include: { supplier: true, recipient: true, lineItems: { orderBy: { lineNo: "asc" } } },
+      });
+    }
 
     const lineItemsWithPublicationIssue = await Promise.all(
       parsed.lineItems.map(async (item) => {
@@ -66,66 +94,22 @@ export const ingestVatInvoice = async ({
           };
         }
 
-        const publication = await tx.publication.upsert({
-          where: {
-            normalizedName: normalizeLookupKey(
-              publicationIssue.publicationName,
-              parser.lookupLocale,
-            ),
-          },
-          update: { displayName: publicationIssue.publicationName },
-          create: {
-            displayName: publicationIssue.publicationName,
-            normalizedName: normalizeLookupKey(
-              publicationIssue.publicationName,
-              parser.lookupLocale,
-            ),
-          },
-        });
-
-        const issueNumber = await tx.issueNumber.upsert({
-          where: {
-            normalizedValue: normalizeLookupKey(
-              publicationIssue.canonicalIssueNumber,
-              parser.lookupLocale,
-            ),
-          },
-          update: {
-            canonicalValue: publicationIssue.canonicalIssueNumber,
-          },
-          create: {
-            rawValue: publicationIssue.rawIssueNumber,
-            canonicalValue: publicationIssue.canonicalIssueNumber,
-            normalizedValue: normalizeLookupKey(
-              publicationIssue.canonicalIssueNumber,
-              parser.lookupLocale,
-            ),
-          },
-        });
-
-        const publicationIssueRecord = await tx.publicationIssue.upsert({
-          where: {
-            publicationId_issueNumberId: {
-              publicationId: publication.id,
-              issueNumberId: issueNumber.id,
-            },
-          },
-          update: {},
-          create: {
-            publicationId: publication.id,
-            issueNumberId: issueNumber.id,
-          },
-        });
+        const publicationIssueId = await ensurePublicationIssue(
+          tx,
+          publicationIssue,
+          parser.lookupLocale,
+        );
 
         return {
           item,
-          publicationIssueId: publicationIssueRecord.id,
+          publicationIssueId,
           parseFailed: false,
         };
       }),
     );
 
     const reviewRequired =
+      forceReview ||
       parsed.reviewRequired ||
       needsInvoiceReview(
         parsed,
@@ -150,6 +134,7 @@ export const ingestVatInvoice = async ({
         vatAmount: parsed.vatAmount ? new Prisma.Decimal(parsed.vatAmount) : null,
         baseAmount: parsed.baseAmount ? new Prisma.Decimal(parsed.baseAmount) : null,
         rawText,
+        ocrDraft: Prisma.DbNull,
         extractionStatus: reviewRequired ? DocumentStatus.NEEDS_REVIEW : DocumentStatus.PROCESSED,
         reviewRequired,
         extractedAt: new Date(),

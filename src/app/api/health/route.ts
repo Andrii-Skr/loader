@@ -1,9 +1,9 @@
-import { NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
 import { apiRoute } from "@/utils/appRoute";
 
-export const GET = apiRoute(async () => {
+export const GET: (request: NextRequest) => Promise<NextResponse> = apiRoute(async () => {
   try {
     await prisma.$queryRaw`SELECT 1`;
 

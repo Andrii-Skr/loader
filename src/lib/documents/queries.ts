@@ -5,6 +5,7 @@ import { getDocumentMappingStatus } from "@/lib/documents/mapping-status";
 import { prisma } from "@/lib/prisma";
 
 const INVOICE_DOCUMENT_TYPE_ID = 2;
+const TAX_INVOICE_DOCUMENT_TYPE_ID = 1;
 const selectableInvoiceStatuses: DocumentStatus[] = [
   DocumentStatus.PROCESSED,
   DocumentStatus.NEEDS_REVIEW,
@@ -24,7 +25,8 @@ const getInvoiceVersionKey = ({
   supplierId: number | null;
 }) => {
   if (
-    documentTypeId !== INVOICE_DOCUMENT_TYPE_ID ||
+    (documentTypeId !== INVOICE_DOCUMENT_TYPE_ID &&
+      documentTypeId !== TAX_INVOICE_DOCUMENT_TYPE_ID) ||
     documentContour === null ||
     documentContour === "" ||
     documentNumber === null ||
@@ -35,7 +37,13 @@ const getInvoiceVersionKey = ({
     return null;
   }
 
-  return [documentContour, documentNumber, documentDate.toISOString(), supplierId].join("|");
+  return [
+    documentTypeId,
+    documentContour,
+    documentNumber,
+    documentDate.toISOString(),
+    supplierId,
+  ].join("|");
 };
 
 const getDocumentDetailsLineItemsArgs = () =>
@@ -116,7 +124,8 @@ export const getDashboardDocuments = cache(async () => {
 
     const versionFilters = documents.flatMap((document) => {
       if (
-        document.documentTypeId !== INVOICE_DOCUMENT_TYPE_ID ||
+        (document.documentTypeId !== INVOICE_DOCUMENT_TYPE_ID &&
+          document.documentTypeId !== TAX_INVOICE_DOCUMENT_TYPE_ID) ||
         document.documentContour === null ||
         document.documentNumber === null ||
         document.documentNumber === "" ||
@@ -128,7 +137,7 @@ export const getDashboardDocuments = cache(async () => {
 
       return [
         {
-          documentTypeId: INVOICE_DOCUMENT_TYPE_ID,
+          documentTypeId: document.documentTypeId,
           documentContour: document.documentContour,
           documentNumber: document.documentNumber,
           documentDate: document.documentDate,

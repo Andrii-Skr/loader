@@ -39,6 +39,7 @@ export function PartyChoiceDialog({
   fileName,
   pending,
   error,
+  retryRelated,
   onConfirm,
   onCancel,
 }: {
@@ -46,6 +47,7 @@ export function PartyChoiceDialog({
   fileName: string;
   pending: boolean;
   error: string | null;
+  retryRelated: boolean;
   onConfirm: (choices: PartyChoices) => void;
   onCancel: () => void;
 }) {
@@ -67,6 +69,7 @@ export function PartyChoiceDialog({
           <AlertDialogTitle>{t("confirmTitle")}</AlertDialogTitle>
           <AlertDialogDescription>
             {t("confirmDescription", { file: fileName })}
+            {retryRelated ? ` ${t("retryRelatedHint")}` : null}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <Form {...form}>
@@ -101,7 +104,7 @@ export function PartyChoiceDialog({
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>{t("choose")}</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
+                      <Select disabled={pending} onValueChange={field.onChange} value={field.value}>
                         <FormControl>
                           <SelectTrigger>
                             <SelectValue placeholder={t("choose")} />
@@ -129,7 +132,7 @@ export function PartyChoiceDialog({
                       <FormItem>
                         <FormLabel>{t("name")}</FormLabel>
                         <FormControl>
-                          <Input {...field} />
+                          <Input disabled={pending} {...field} />
                         </FormControl>
                         <FormMessage />
                       </FormItem>

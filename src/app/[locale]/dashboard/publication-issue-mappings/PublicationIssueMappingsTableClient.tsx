@@ -67,66 +67,70 @@ export function PublicationIssueMappingsTableClient({
 
   const handleSaveAll = () => {
     startSaveAllTransition(async () => {
-      setServerMessage({ error: null, success: null });
+      try {
+        setServerMessage({ error: null, success: null });
 
-      const publicationSelections = new Map<number, Set<number>>();
-      const issueMatches: Array<{
-        publicationIssueId: number;
-        documentId?: number;
-        matchedIssue: {
-          externalEditionId: number;
-          externalEditionName: string;
-          externalIssueId: number;
-          externalIssueNumber: string;
-        } | null;
-      }> = [];
+        const publicationSelections = new Map<number, Set<number>>();
+        const issueMatches: Array<{
+          publicationIssueId: number;
+          documentId?: number;
+          matchedIssue: {
+            externalEditionId: number;
+            externalEditionName: string;
+            externalIssueId: number;
+            externalIssueNumber: string;
+          } | null;
+        }> = [];
 
-      for (const { item } of entries) {
-        const handle = editorRefs.current[item.publicationIssueId];
+        for (const { item } of entries) {
+          const handle = editorRefs.current[item.publicationIssueId];
 
-        if (!handle) {
-          continue;
+          if (!handle) {
+            continue;
+          }
+
+          const selectionState = handle.getSelections();
+
+          if (!selectionState) {
+            continue;
+          }
+          const publicationSelectionSet =
+            publicationSelections.get(selectionState.publicationId) ?? new Set<number>();
+
+          for (const selectionId of selectionState.publicationSelectionIds) {
+            publicationSelectionSet.add(selectionId);
+          }
+
+          publicationSelections.set(selectionState.publicationId, publicationSelectionSet);
+          issueMatches.push({
+            publicationIssueId: selectionState.publicationIssueId,
+            documentId,
+            matchedIssue: selectionState.matchedIssue,
+          });
         }
 
-        const selectionState = handle.getSelections();
-
-        if (!selectionState) {
-          continue;
-        }
-        const publicationSelectionSet =
-          publicationSelections.get(selectionState.publicationId) ?? new Set<number>();
-
-        for (const selectionId of selectionState.publicationSelectionIds) {
-          publicationSelectionSet.add(selectionId);
-        }
-
-        publicationSelections.set(selectionState.publicationId, publicationSelectionSet);
-        issueMatches.push({
-          publicationIssueId: selectionState.publicationIssueId,
+        const result = await savePublicationIssueMappingRegistry({
           documentId,
-          matchedIssue: selectionState.matchedIssue,
+          locale,
+          publicationSelections: Array.from(publicationSelections.entries()).map(
+            ([publicationId, selectionIds]) => ({
+              publicationId,
+              selectionIds: Array.from(selectionIds),
+            }),
+          ),
+          issueMatches,
         });
-      }
+        if (result.errorKey) {
+          setServerMessage({ error: t(`messages.${result.errorKey}`), success: null });
+          return;
+        }
 
-      const result = await savePublicationIssueMappingRegistry({
-        documentId,
-        locale,
-        publicationSelections: Array.from(publicationSelections.entries()).map(
-          ([publicationId, selectionIds]) => ({
-            publicationId,
-            selectionIds: Array.from(selectionIds),
-          }),
-        ),
-        issueMatches,
-      });
-      if (result.errorKey) {
-        setServerMessage({ error: t(`messages.${result.errorKey}`), success: null });
-        return;
-      }
-
-      setServerMessage({ error: null, success: t("messages.saved") });
-      if (entries.length > 0) {
-        router.refresh();
+        setServerMessage({ error: null, success: t("messages.saved") });
+        if (entries.length > 0) {
+          router.refresh();
+        }
+      } catch {
+        setServerMessage({ error: t("messages.requestFailed"), success: null });
       }
     });
   };

@@ -21,7 +21,8 @@ const RU_MONTHS: Record<string, string> = {
 export const parseRuInvoiceDate = (value: string): string => {
   const normalized = normalizeSpaces(value).replace(/\s*г\.?$/u, "");
   if (/^\d{1,2}\.\d{1,2}\.\d{4}$/u.test(normalized)) {
-    return validateDocumentDate(normalized);
+    const [day, month, year] = normalized.split(".");
+    return validateDocumentDate(`${day.padStart(2, "0")}.${month.padStart(2, "0")}.${year}`);
   }
   const match = normalized.match(/^(\d{1,2})\s+([а-яё]+)\s+(\d{4})$/iu);
 
@@ -75,11 +76,13 @@ const captureNamedBlock = (
 
 const stripRuPublicationPrefix = (value: string): string =>
   value
+    .replace(/^Заказ\s+(?:№\s*)?\d{4}[-–]\d{3,8},\s*/iu, "")
+    .replace(/^\d{2,8}\s+(?=(?:печать|журнал(?:а)?|газет[аы])\s)/iu, "")
     .replace(/^(?:типографские|полиграфические)\s+работы\s+по\s+печати\s+/iu, "")
     .replace(/^печать\s*/iu, "")
     .replace(/^услуга\s+по\s+печати\s+/iu, "")
     .replace(/^журнала\s+/iu, "")
-    .replace(/^журнал\s+/iu, "")
+    .replace(/^журнал\s+(?:периодич\.\s+)?/iu, "")
     .replace(/^издание\s+/iu, "")
     .replace(/^газеты\s+/iu, "")
     .replace(/^газета\s+/iu, "")

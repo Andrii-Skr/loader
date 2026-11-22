@@ -3,8 +3,8 @@
 import { AuthError } from "next-auth";
 import { z } from "zod";
 
-import { signIn } from "@/auth";
-import type { AppLocale } from "@/i18n/routing";
+import { signIn, signOut } from "@/auth";
+import { type AppLocale, routing } from "@/i18n/routing";
 import { passwordSchema } from "@/lib/auth/password-policy";
 import { appAction } from "@/utils/appAction";
 
@@ -15,6 +15,11 @@ const loginSchema = z.object({
 
 export type LoginActionResult = {
   errorKey: "invalidCredentials" | "invalidInput" | null;
+};
+
+export const logout = async (locale: AppLocale): Promise<void> => {
+  const language = z.enum(routing.locales).parse(locale);
+  await signOut({ redirectTo: `/${language}/login` });
 };
 
 export const loginWithCredentials = async (

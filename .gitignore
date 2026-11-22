@@ -10,6 +10,8 @@ test-results
 dist
 e2e/*
 !e2e/collection-presets.spec.ts
+!e2e/document-review.spec.ts
+!e2e/document-review-partial.spec.ts
 *.tsbuildinfo
 storage/uploads
 src/generated/prisma
@@ -21,3 +23,6 @@ src/generated/prisma
 .env.*
 !.env.example
 !.env.docker.example
+
+# OCR language cache
+storage/ocr

@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/card";
 import { Link } from "@/i18n/navigation";
 import { type AppLocale, routing } from "@/i18n/routing";
 import type { MappingStatusKey } from "@/lib/documents/mapping-status";
+import { readOcrDraft } from "@/lib/documents/ocr-draft";
 import { getDashboardDocuments } from "@/lib/documents/queries";
 import { splitRegistryDocuments } from "@/lib/documents/registry";
 import { prisma } from "@/lib/prisma";
@@ -169,7 +170,10 @@ export default async function LocalizedDashboardPage({
     totalAmountRaw: document.totalAmount?.toString() ?? null,
     currency: getDocumentCurrency(document.currency, document.documentContour),
     mappingStatus: document.mappingStatus,
-    lineItemsCount: document._count.lineItems,
+    reviewRequired: document.reviewRequired,
+    lineItemsCount: document.ocrDraft
+      ? (readOcrDraft(document.ocrDraft)?.rows.length ?? document._count.lineItems)
+      : document._count.lineItems,
     hasTaxInvoice: document.hasTaxInvoice,
     documentDate: document.documentDate,
     versionHistory: document.versionHistory.map((version) => ({

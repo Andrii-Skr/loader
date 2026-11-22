@@ -19,7 +19,7 @@ import type {
   CollectionPresetDto,
   DocumentLineAllocationDto,
 } from "@/lib/publication-mappings/types";
-import { appAction } from "@/utils/appAction";
+import { type AppActionSchema, appAction } from "@/utils/appAction";
 
 const contextSchema = z.object({
   locale: z.enum(routing.locales),
@@ -41,7 +41,7 @@ type Result = {
   line?: DocumentLineAllocationDto;
   presets?: Array<{ id: number; name: string }>;
 };
-const options = <T>(schema: { safeParse: (input: T) => z.SafeParseReturnType<T, T> }) => ({
+const options = <T>(schema: AppActionSchema<T, T>) => ({
   schema,
   requireAuth: true,
   onUnauthorized: (): Result => ({ errorKey: "missingSession" }),

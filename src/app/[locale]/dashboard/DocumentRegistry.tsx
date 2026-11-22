@@ -9,6 +9,7 @@ import {
   Minus,
   Plus,
 } from "lucide-react";
+import { useTranslations } from "next-intl";
 import { Fragment, useDeferredValue, useState, useTransition } from "react";
 
 import { DeleteDocumentButton } from "@/app/(app)/dashboard/DeleteDocumentButton";
@@ -47,6 +48,7 @@ type RegistryDocumentRow = {
   totalAmountRaw: string | null;
   currency: string;
   mappingStatus: MappingStatusKey;
+  reviewRequired: boolean;
   lineItemsCount: number;
   hasTaxInvoice: boolean;
   versionHistory: Array<{
@@ -521,6 +523,7 @@ function RegistryDocumentTableRow({
   mappingStatusLabels: Record<MappingStatusKey, string>;
   versionHistoryLabels: DocumentRegistryProps["versionHistoryLabels"];
 }) {
+  const review = useTranslations("DocumentReview");
   const router = useRouter();
   const [isVersionHistoryOpen, setIsVersionHistoryOpen] = useState(false);
   const [isVersionSelectionPending, startVersionSelectionTransition] = useTransition();
@@ -533,15 +536,19 @@ function RegistryDocumentTableRow({
 
   const selectVersion = (documentId: number) => {
     startVersionSelectionTransition(async () => {
-      const result = await selectInvoiceVersion({ documentId, locale });
+      try {
+        const result = await selectInvoiceVersion({ documentId, locale });
 
-      if (result.errorKey) {
+        if (result.errorKey) {
+          setVersionSelectionError(versionHistoryLabels.selectionFailed);
+          return;
+        }
+
+        setVersionSelectionError(null);
+        router.refresh();
+      } catch {
         setVersionSelectionError(versionHistoryLabels.selectionFailed);
-        return;
       }
-
-      setVersionSelectionError(null);
-      router.refresh();
     });
   };
 
@@ -594,6 +601,15 @@ function RegistryDocumentTableRow({
             label={mappingStatusLabels[document.mappingStatus]}
             status={document.mappingStatus}
           />
+          {document.reviewRequired ? (
+            <Link
+              href={`/dashboard/documents/${document.id}/review`}
+              locale={locale}
+              className="mt-2 block text-xs font-semibold text-[color:var(--accent-strong)] underline underline-offset-4"
+            >
+              {review("reviewStatus")}
+            </Link>
+          ) : null}
         </TableCell>
         <TableCell className={rowCellClassName}>{document.lineItemsCount}</TableCell>
         <TableCell className={rowCellClassName}>{document.hasTaxInvoice ? "✓" : "—"}</TableCell>
@@ -733,6 +749,8 @@ export function DocumentRegistry({
   actionableDocuments,
   completedGroups,
 }: DocumentRegistryProps) {
+  const review = useTranslations("DocumentReview");
+  const [reviewOnly, setReviewOnly] = useState(false);
   const [openMonthKey, setOpenMonthKey] = useState<string | null>(null);
   const [searchQueries, setSearchQueries] = useState<SearchQueries>({
     document: "",
@@ -770,6 +788,7 @@ export function DocumentRegistry({
     (!normalizedSearchQueries.amount ||
       document.totalAmount?.toLocaleLowerCase(locale).includes(normalizedSearchQueries.amount)) &&
     (!statusFilter || document.mappingStatus === statusFilter) &&
+    (!reviewOnly || document.reviewRequired) &&
     (!normalizedSearchQueries.rows ||
       String(document.lineItemsCount)
         .toLocaleLowerCase(locale)
@@ -812,6 +831,7 @@ export function DocumentRegistry({
   });
   const hasDocuments = filteredActionableDocuments.length > 0 || filteredCompletedGroups.length > 0;
   const hasActiveSearch =
+    reviewOnly ||
     typeFilter !== null ||
     statusFilter !== null ||
     supplierFilter !== null ||
@@ -834,236 +854,248 @@ export function DocumentRegistry({
   };
 
   return (
-    <TableShell>
-      <Table className="registry-table">
-        <TableHeader>
-          <TableRow>
-            <SortableTableHead
-              onSort={handleSort}
-              sortDirection={sortKey === "label" ? sortDirection : null}
-              sortKey="label"
-              sortAlphabet={sortAlphabet}
-              sortLabels={sortLabels}
-            >
-              {tableLabels.document}
-            </SortableTableHead>
-            <TableHead>{tableLabels.type}</TableHead>
-            <SortableTableHead
-              onSort={handleSort}
-              sortDirection={sortKey === "supplierName" ? sortDirection : null}
-              sortKey="supplierName"
-              sortAlphabet={sortAlphabet}
-              sortLabels={sortLabels}
-            >
-              {tableLabels.supplier}
-            </SortableTableHead>
-            <SortableTableHead
-              onSort={handleSort}
-              sortDirection={sortKey === "recipientName" ? sortDirection : null}
-              sortKey="recipientName"
-              sortAlphabet={sortAlphabet}
-              sortLabels={sortLabels}
-            >
-              {tableLabels.recipient}
-            </SortableTableHead>
-            <SortableTableHead
-              onSort={handleSort}
-              sortDirection={sortKey === "totalAmountValue" ? sortDirection : null}
-              sortKey="totalAmountValue"
-              sortAlphabet={sortAlphabet}
-              sortLabels={sortLabels}
-            >
-              {tableLabels.amount}
-            </SortableTableHead>
-            <TableHead>{tableLabels.status}</TableHead>
-            <TableHead>{tableLabels.rows}</TableHead>
-            <TableHead>{tableLabels.taxInvoice}</TableHead>
-            <TableHead>{tableLabels.actions}</TableHead>
-          </TableRow>
-          <TableRow className="bg-[color:var(--panel-strong)]">
-            <TableHead className="p-2 normal-case tracking-normal">
-              <div className="flex items-center gap-1">
-                <RegistrySearchInput
-                  label={searchLabels.document}
-                  onChange={(value) => handleSearchChange("document", value)}
-                  placeholder={searchPlaceholder}
-                  value={searchQueries.document}
-                />
-                <DocumentDateRangeFilter
-                  from={documentDateFrom}
-                  labels={dateRangeLabels}
-                  onFromChange={setDocumentDateFrom}
-                  onToChange={setDocumentDateTo}
-                  to={documentDateTo}
-                />
-              </div>
-            </TableHead>
-            <TableHead className="p-2 normal-case tracking-normal">
-              <DocumentTypeFilter
-                documentTypes={documentTypes}
-                label={typeFilterLabel}
-                onChange={setTypeFilter}
-                placeholder={typeFilterPlaceholder}
-                value={typeFilter}
-              />
-            </TableHead>
-            <TableHead className="p-2 normal-case tracking-normal">
-              <PartyNameFilter
-                label={searchLabels.supplier}
-                names={supplierNames}
-                onChange={setSupplierFilter}
-                placeholder={supplierFilterPlaceholder}
-                value={supplierFilter}
-              />
-            </TableHead>
-            <TableHead className="p-2 normal-case tracking-normal">
-              <PartyNameFilter
-                label={searchLabels.recipient}
-                names={recipientNames}
-                onChange={setRecipientFilter}
-                placeholder={recipientFilterPlaceholder}
-                value={recipientFilter}
-              />
-            </TableHead>
-            <TableHead className="p-2 normal-case tracking-normal">
-              <RegistrySearchInput
-                label={searchLabels.amount}
-                onChange={(value) => handleSearchChange("amount", value)}
-                placeholder={searchPlaceholder}
-                value={searchQueries.amount}
-              />
-            </TableHead>
-            <TableHead className="p-2 normal-case tracking-normal">
-              <StatusFilter
-                label={statusFilterLabel}
-                mappingStatusLabels={mappingStatusLabels}
-                onChange={setStatusFilter}
-                placeholder={statusFilterPlaceholder}
-                value={statusFilter}
-              />
-            </TableHead>
-            <TableHead className="p-2 normal-case tracking-normal">
-              <RegistrySearchInput
-                label={searchLabels.rows}
-                onChange={(value) => handleSearchChange("rows", value)}
-                placeholder={searchPlaceholder}
-                value={searchQueries.rows}
-              />
-            </TableHead>
-            <TableHead aria-hidden="true" className="p-2" />
-            <TableHead aria-hidden="true" className="p-2" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {!hasDocuments ? (
+    <div className="grid gap-3">
+      <div className="flex justify-end">
+        <Button
+          type="button"
+          variant={reviewOnly ? "default" : "outline"}
+          aria-pressed={reviewOnly}
+          onClick={() => setReviewOnly((value) => !value)}
+        >
+          {review("onlyNeedsReview")}
+        </Button>
+      </div>
+      <TableShell>
+        <Table className="registry-table">
+          <TableHeader>
             <TableRow>
-              <TableCell className="muted" colSpan={9}>
-                {hasActiveSearch ? emptySearchLabel : emptyRegistryLabel}
-              </TableCell>
+              <SortableTableHead
+                onSort={handleSort}
+                sortDirection={sortKey === "label" ? sortDirection : null}
+                sortKey="label"
+                sortAlphabet={sortAlphabet}
+                sortLabels={sortLabels}
+              >
+                {tableLabels.document}
+              </SortableTableHead>
+              <TableHead>{tableLabels.type}</TableHead>
+              <SortableTableHead
+                onSort={handleSort}
+                sortDirection={sortKey === "supplierName" ? sortDirection : null}
+                sortKey="supplierName"
+                sortAlphabet={sortAlphabet}
+                sortLabels={sortLabels}
+              >
+                {tableLabels.supplier}
+              </SortableTableHead>
+              <SortableTableHead
+                onSort={handleSort}
+                sortDirection={sortKey === "recipientName" ? sortDirection : null}
+                sortKey="recipientName"
+                sortAlphabet={sortAlphabet}
+                sortLabels={sortLabels}
+              >
+                {tableLabels.recipient}
+              </SortableTableHead>
+              <SortableTableHead
+                onSort={handleSort}
+                sortDirection={sortKey === "totalAmountValue" ? sortDirection : null}
+                sortKey="totalAmountValue"
+                sortAlphabet={sortAlphabet}
+                sortLabels={sortLabels}
+              >
+                {tableLabels.amount}
+              </SortableTableHead>
+              <TableHead>{tableLabels.status}</TableHead>
+              <TableHead>{tableLabels.rows}</TableHead>
+              <TableHead>{tableLabels.taxInvoice}</TableHead>
+              <TableHead>{tableLabels.actions}</TableHead>
             </TableRow>
-          ) : (
-            <>
-              {filteredActionableDocuments.length > 0 ? (
-                <>
-                  <RegistrySectionRow
-                    colSpan={9}
-                    title={actionableSectionTitle}
-                    total={unallocatedTotal.length > 0 ? unallocatedTotal.join(" · ") : "—"}
+            <TableRow className="bg-[color:var(--panel-strong)]">
+              <TableHead className="p-2 normal-case tracking-normal">
+                <div className="flex items-center gap-1">
+                  <RegistrySearchInput
+                    label={searchLabels.document}
+                    onChange={(value) => handleSearchChange("document", value)}
+                    placeholder={searchPlaceholder}
+                    value={searchQueries.document}
                   />
-                  {filteredActionableDocuments.map((document) => (
-                    <RegistryDocumentTableRow
-                      canDeleteDocuments={canDeleteDocuments}
-                      key={document.id}
-                      document={document}
-                      locale={locale}
-                      mappingStatusLabels={mappingStatusLabels}
-                      pendingLabel={pendingLabel}
-                      versionHistoryLabels={versionHistoryLabels}
+                  <DocumentDateRangeFilter
+                    from={documentDateFrom}
+                    labels={dateRangeLabels}
+                    onFromChange={setDocumentDateFrom}
+                    onToChange={setDocumentDateTo}
+                    to={documentDateTo}
+                  />
+                </div>
+              </TableHead>
+              <TableHead className="p-2 normal-case tracking-normal">
+                <DocumentTypeFilter
+                  documentTypes={documentTypes}
+                  label={typeFilterLabel}
+                  onChange={setTypeFilter}
+                  placeholder={typeFilterPlaceholder}
+                  value={typeFilter}
+                />
+              </TableHead>
+              <TableHead className="p-2 normal-case tracking-normal">
+                <PartyNameFilter
+                  label={searchLabels.supplier}
+                  names={supplierNames}
+                  onChange={setSupplierFilter}
+                  placeholder={supplierFilterPlaceholder}
+                  value={supplierFilter}
+                />
+              </TableHead>
+              <TableHead className="p-2 normal-case tracking-normal">
+                <PartyNameFilter
+                  label={searchLabels.recipient}
+                  names={recipientNames}
+                  onChange={setRecipientFilter}
+                  placeholder={recipientFilterPlaceholder}
+                  value={recipientFilter}
+                />
+              </TableHead>
+              <TableHead className="p-2 normal-case tracking-normal">
+                <RegistrySearchInput
+                  label={searchLabels.amount}
+                  onChange={(value) => handleSearchChange("amount", value)}
+                  placeholder={searchPlaceholder}
+                  value={searchQueries.amount}
+                />
+              </TableHead>
+              <TableHead className="p-2 normal-case tracking-normal">
+                <StatusFilter
+                  label={statusFilterLabel}
+                  mappingStatusLabels={mappingStatusLabels}
+                  onChange={setStatusFilter}
+                  placeholder={statusFilterPlaceholder}
+                  value={statusFilter}
+                />
+              </TableHead>
+              <TableHead className="p-2 normal-case tracking-normal">
+                <RegistrySearchInput
+                  label={searchLabels.rows}
+                  onChange={(value) => handleSearchChange("rows", value)}
+                  placeholder={searchPlaceholder}
+                  value={searchQueries.rows}
+                />
+              </TableHead>
+              <TableHead aria-hidden="true" className="p-2" />
+              <TableHead aria-hidden="true" className="p-2" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {!hasDocuments ? (
+              <TableRow>
+                <TableCell className="muted" colSpan={9}>
+                  {hasActiveSearch ? emptySearchLabel : emptyRegistryLabel}
+                </TableCell>
+              </TableRow>
+            ) : (
+              <>
+                {filteredActionableDocuments.length > 0 ? (
+                  <>
+                    <RegistrySectionRow
+                      colSpan={9}
+                      title={actionableSectionTitle}
+                      total={unallocatedTotal.length > 0 ? unallocatedTotal.join(" · ") : "—"}
                     />
-                  ))}
-                </>
-              ) : null}
+                    {filteredActionableDocuments.map((document) => (
+                      <RegistryDocumentTableRow
+                        canDeleteDocuments={canDeleteDocuments}
+                        key={document.id}
+                        document={document}
+                        locale={locale}
+                        mappingStatusLabels={mappingStatusLabels}
+                        pendingLabel={pendingLabel}
+                        versionHistoryLabels={versionHistoryLabels}
+                      />
+                    ))}
+                  </>
+                ) : null}
 
-              {filteredCompletedGroups.length > 0 ? (
-                <>
-                  <RegistrySectionRow colSpan={9} title={completedSectionTitle} />
-                  {filteredCompletedGroups.map((group) => {
-                    const isOpen = hasActiveSearch || openMonthKey === group.key;
-                    const reconciliationPath = getRegistryReconciliationPath(group.key);
+                {filteredCompletedGroups.length > 0 ? (
+                  <>
+                    <RegistrySectionRow colSpan={9} title={completedSectionTitle} />
+                    {filteredCompletedGroups.map((group) => {
+                      const isOpen = hasActiveSearch || openMonthKey === group.key;
+                      const reconciliationPath = getRegistryReconciliationPath(group.key);
 
-                    return (
-                      <Fragment key={group.key}>
-                        <TableRow className="bg-[color:var(--panel)]">
-                          <TableCell className="p-0" colSpan={4}>
-                            <div className="flex h-full items-stretch">
-                              <Button
-                                aria-expanded={isOpen}
-                                className="h-auto min-w-0 flex-1 justify-between rounded-none px-4 py-3 text-left text-sm font-semibold tracking-[0.06em] uppercase"
-                                onClick={() =>
-                                  setOpenMonthKey((currentKey) =>
-                                    currentKey === group.key ? null : group.key,
-                                  )
-                                }
-                                size="default"
-                                variant="ghost"
-                              >
-                                <span>{group.title}</span>
-                                <span className="ml-auto inline-flex items-center gap-3">
-                                  <span className="text-xs font-medium text-[color:var(--ink-soft)] normal-case tracking-normal">
-                                    {group.count}
-                                  </span>
-                                  <ChevronDown
-                                    aria-hidden="true"
-                                    className={isOpen ? "size-4 rotate-180" : "size-4"}
-                                  />
-                                </span>
-                                <span className="sr-only">{completedMonthToggleLabel}</span>
-                              </Button>
-                            </div>
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap py-3 text-sm font-semibold tabular-nums">
-                            {group.total.length > 0 ? group.total.join(" · ") : "—"}
-                          </TableCell>
-                          <TableCell className="p-0" colSpan={4}>
-                            {reconciliationPath ? (
-                              <div className="flex h-full items-center justify-end p-1">
+                      return (
+                        <Fragment key={group.key}>
+                          <TableRow className="bg-[color:var(--panel)]">
+                            <TableCell className="p-0" colSpan={4}>
+                              <div className="flex h-full items-stretch">
                                 <Button
-                                  asChild
-                                  className="h-auto shrink-0 gap-2 rounded-xl px-3 text-xs font-semibold tracking-[0.05em] uppercase"
-                                  size="sm"
-                                  variant="outline"
+                                  aria-expanded={isOpen}
+                                  className="h-auto min-w-0 flex-1 justify-between rounded-none px-4 py-3 text-left text-sm font-semibold tracking-[0.06em] uppercase"
+                                  onClick={() =>
+                                    setOpenMonthKey((currentKey) =>
+                                      currentKey === group.key ? null : group.key,
+                                    )
+                                  }
+                                  size="default"
+                                  variant="ghost"
                                 >
-                                  <Link href={reconciliationPath} locale={locale}>
-                                    <ClipboardCheck aria-hidden="true" className="size-4" />
-                                    {reconciliationLabel}
-                                  </Link>
+                                  <span>{group.title}</span>
+                                  <span className="ml-auto inline-flex items-center gap-3">
+                                    <span className="text-xs font-medium text-[color:var(--ink-soft)] normal-case tracking-normal">
+                                      {group.count}
+                                    </span>
+                                    <ChevronDown
+                                      aria-hidden="true"
+                                      className={isOpen ? "size-4 rotate-180" : "size-4"}
+                                    />
+                                  </span>
+                                  <span className="sr-only">{completedMonthToggleLabel}</span>
                                 </Button>
                               </div>
-                            ) : null}
-                          </TableCell>
-                        </TableRow>
-                        {isOpen
-                          ? group.documents.map((document) => (
-                              <RegistryDocumentTableRow
-                                canDeleteDocuments={canDeleteDocuments}
-                                key={document.id}
-                                document={document}
-                                locale={locale}
-                                mappingStatusLabels={mappingStatusLabels}
-                                pendingLabel={pendingLabel}
-                                versionHistoryLabels={versionHistoryLabels}
-                              />
-                            ))
-                          : null}
-                      </Fragment>
-                    );
-                  })}
-                </>
-              ) : null}
-            </>
-          )}
-        </TableBody>
-      </Table>
-    </TableShell>
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap py-3 text-sm font-semibold tabular-nums">
+                              {group.total.length > 0 ? group.total.join(" · ") : "—"}
+                            </TableCell>
+                            <TableCell className="p-0" colSpan={4}>
+                              {reconciliationPath ? (
+                                <div className="flex h-full items-center justify-end p-1">
+                                  <Button
+                                    asChild
+                                    className="h-auto shrink-0 gap-2 rounded-xl px-3 text-xs font-semibold tracking-[0.05em] uppercase"
+                                    size="sm"
+                                    variant="outline"
+                                  >
+                                    <Link href={reconciliationPath} locale={locale}>
+                                      <ClipboardCheck aria-hidden="true" className="size-4" />
+                                      {reconciliationLabel}
+                                    </Link>
+                                  </Button>
+                                </div>
+                              ) : null}
+                            </TableCell>
+                          </TableRow>
+                          {isOpen
+                            ? group.documents.map((document) => (
+                                <RegistryDocumentTableRow
+                                  canDeleteDocuments={canDeleteDocuments}
+                                  key={document.id}
+                                  document={document}
+                                  locale={locale}
+                                  mappingStatusLabels={mappingStatusLabels}
+                                  pendingLabel={pendingLabel}
+                                  versionHistoryLabels={versionHistoryLabels}
+                                />
+                              ))
+                            : null}
+                        </Fragment>
+                      );
+                    })}
+                  </>
+                ) : null}
+              </>
+            )}
+          </TableBody>
+        </Table>
+      </TableShell>
+    </div>
   );
 }

@@ -25,10 +25,52 @@ an existing `PostgreSQL` database.
 
 - Auth and protected dashboard scaffolded.
 - Prisma models include users, sessions, counterparties, documents, and line items.
-- Upload flow stores a PDF and can parse when extracted text is provided.
-- Upload flow now tries automatic PDF text extraction via `unpdf`.
+- Invoice upload stores originals and extracts fields for the document registry.
 - Local runtime config is expected in `.env.local`.
 - Prisma CLI is configured via `prisma.config.ts` and generates the client into `src/generated/prisma`.
+
+## Import invoices with Rust OCR
+
+Use the dashboard upload form to add PDF, PNG, JPEG or XLS files up to 9 MiB each. Local
+development uses Rust OCR by default for PDFs and images. Loader saves the original, retains
+the table rows it finds even when the invoice header is unreadable, and marks the document
+**Needs review**. The document and review pages show these rows. Unresolved numeric cells
+remain blank in the review form. Calculated values are labeled and the original row text is
+available for comparison. XLS uses the spreadsheet parser. When Rust recognizes a new version
+of an existing document, Loader asks which version to keep active.
+
+Scanned invoices can resolve a counterparty from a unique directory name or known alias if
+its tax ID is missing or unreadable. A readable conflicting tax ID or branch code prevents
+the name match. Loader checks publication titles and issues against the configured external
+catalogue. An unavailable catalogue leaves the OCR rows available for review.
+
+After a counterparty is confirmed, Loader rechecks the remaining invoices awaiting confirmation
+in the same PDF. Invoices whose counterparties still cannot be matched get their own prompt.
+
+When a Russian PDF packet contains a payment invoice and clearly identifiable supporting
+documents (such as a UPD, tax invoice, waybill or bank payment order), Rust import keeps the
+payment invoice pages and their continuations. A PDF with no payment invoice follows the
+normal document detection flow.
+
+On macOS arm64, `pnpm dev` uses the Rust CLI and assets installed at the default paths in the
+[OCR setup instructions](ocr/README.md). For PDF input, Loader looks for `pdfinfo` and `pdftoppm`
+on the server's `PATH`. Set `LOADER_OCR_POPPLER_DIR` to their absolute directory if needed.
+Development also looks in `tmp/ocr-assets/bin`.
+
+For another installation or a production runtime, set all three server variables to paths that
+the Loader process can read and execute as appropriate:
+
+```dotenv
+LOADER_OCR_BINARY=/opt/loader-ocr/loader-ocr
+LOADER_OCR_MODELS_DIR=/opt/loader-ocr/models
+LOADER_OCR_ORT_LIBRARY=/opt/loader-ocr/libonnxruntime.dylib
+```
+
+Use a binary and ONNX Runtime library built for the server's OS and architecture. The bundled
+asset setup currently targets macOS arm64. Production installations without Rust paths configured
+use the existing PDF extractor. To require Rust for PDFs, set `LOADER_PDF_OCR=rust`; to revert
+PDF imports to the existing extractor, set `LOADER_PDF_OCR=legacy`. PNG and JPEG always require
+the Rust installation. If Rust is selected and fails to run, Loader reports an OCR error.
 
 ## Browser E2E
 

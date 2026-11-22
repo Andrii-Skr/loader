@@ -1,7 +1,9 @@
 import { DocumentStatus, TaxCoverageStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { refreshInvoiceTaxFlag } from "./tax-coverage";
 
 const INVOICE_DOCUMENT_TYPE_ID = 2;
+const TAX_INVOICE_DOCUMENT_TYPE_ID = 1;
 
 export const selectInvoiceDocumentVersion = async ({ documentId }: { documentId: number }) => {
   const taxInvoiceDocumentIds = await prisma.$transaction(async (tx) => {
@@ -11,6 +13,7 @@ export const selectInvoiceDocumentVersion = async ({ documentId }: { documentId:
         id: true,
         documentTypeId: true,
         extractionStatus: true,
+        reviewRequired: true,
         documentContour: true,
         documentNumber: true,
         documentDate: true,
@@ -21,7 +24,8 @@ export const selectInvoiceDocumentVersion = async ({ documentId }: { documentId:
 
     if (
       !selectedDocument ||
-      selectedDocument.documentTypeId !== INVOICE_DOCUMENT_TYPE_ID ||
+      (selectedDocument.documentTypeId !== INVOICE_DOCUMENT_TYPE_ID &&
+        selectedDocument.documentTypeId !== TAX_INVOICE_DOCUMENT_TYPE_ID) ||
       (selectedDocument.extractionStatus !== DocumentStatus.PROCESSED &&
         selectedDocument.extractionStatus !== DocumentStatus.NEEDS_REVIEW) ||
       !selectedDocument.documentContour ||
@@ -34,7 +38,7 @@ export const selectInvoiceDocumentVersion = async ({ documentId }: { documentId:
 
     const versions = await tx.document.findMany({
       where: {
-        documentTypeId: INVOICE_DOCUMENT_TYPE_ID,
+        documentTypeId: selectedDocument.documentTypeId,
         documentContour: selectedDocument.documentContour,
         documentNumber: selectedDocument.documentNumber,
         documentDate: selectedDocument.documentDate,
@@ -53,6 +57,27 @@ export const selectInvoiceDocumentVersion = async ({ documentId }: { documentId:
     }
 
     const versionIds = versions.map((document) => document.id);
+    if (selectedDocument.documentTypeId === TAX_INVOICE_DOCUMENT_TYPE_ID) {
+      const where = { taxInvoiceDocumentId: { in: versionIds } };
+      const coverages = await tx.documentTaxCoverage.findMany({
+        where,
+        select: { invoiceDocumentId: true },
+      });
+      await tx.documentTaxCoverage.deleteMany({ where });
+      await tx.document.updateMany({
+        where: { id: { in: versionIds } },
+        data: { isCurrent: false, taxCoverageStatus: TaxCoverageStatus.NO_CANDIDATES },
+      });
+      await tx.document.update({
+        where: { id: selectedDocument.id },
+        data: { isCurrent: true },
+      });
+      for (const invoiceId of new Set(coverages.map((coverage) => coverage.invoiceDocumentId))) {
+        await refreshInvoiceTaxFlag(tx, invoiceId);
+      }
+      return selectedDocument.reviewRequired ? [] : [selectedDocument.id];
+    }
+
     const coverages = await tx.documentTaxCoverage.findMany({
       where: { invoiceDocumentId: { in: versionIds } },
       select: { taxInvoiceDocumentId: true },

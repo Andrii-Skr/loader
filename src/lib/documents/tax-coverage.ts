@@ -117,7 +117,9 @@ export const getTaxCoverageCandidates = async (taxInvoiceDocumentId: number) => 
     taxInvoice.documentTypeId !== TAX_INVOICE_TYPE_ID ||
     !taxInvoice.supplierId ||
     !taxInvoice.recipientId ||
-    !taxInvoice.isCurrent
+    !taxInvoice.isCurrent ||
+    taxInvoice.reviewRequired ||
+    taxInvoice.ocrDraft != null
   ) {
     return [] as TaxCoverageCandidate[];
   }
@@ -126,6 +128,8 @@ export const getTaxCoverageCandidates = async (taxInvoiceDocumentId: number) => 
     where: {
       documentTypeId: INVOICE_TYPE_ID,
       isCurrent: true,
+      reviewRequired: false,
+      ocrDraft: { equals: Prisma.DbNull },
       supplierId: taxInvoice.supplierId,
       recipientId: taxInvoice.recipientId,
     },
@@ -151,7 +155,10 @@ export const getTaxCoverageCandidates = async (taxInvoiceDocumentId: number) => 
     }));
 };
 
-const refreshInvoiceTaxFlag = async (tx: Prisma.TransactionClient, invoiceDocumentId: number) => {
+export const refreshInvoiceTaxFlag = async (
+  tx: Prisma.TransactionClient,
+  invoiceDocumentId: number,
+) => {
   const invoice = await tx.document.findUnique({
     where: { id: invoiceDocumentId },
     select: {
@@ -227,6 +234,10 @@ export const assignTaxInvoiceCoverage = async ({
           !invoice ||
           taxInvoice.documentTypeId !== TAX_INVOICE_TYPE_ID ||
           !taxInvoice.isCurrent ||
+          taxInvoice.reviewRequired ||
+          invoice?.reviewRequired ||
+          taxInvoice.ocrDraft != null ||
+          invoice.ocrDraft != null ||
           invoice.documentTypeId !== INVOICE_TYPE_ID ||
           !invoice.isCurrent ||
           taxInvoice.supplierId !== invoice.supplierId ||
@@ -293,6 +304,7 @@ export const rematchUncoveredTaxInvoicesForInvoice = async (invoiceDocumentId: n
     select: {
       documentTypeId: true,
       isCurrent: true,
+      ocrDraft: true,
       supplierId: true,
       recipientId: true,
     },
@@ -302,6 +314,7 @@ export const rematchUncoveredTaxInvoicesForInvoice = async (invoiceDocumentId: n
     !invoice ||
     invoice.documentTypeId !== INVOICE_TYPE_ID ||
     !invoice.isCurrent ||
+    invoice.ocrDraft != null ||
     invoice.supplierId === null ||
     invoice.recipientId === null
   ) {
@@ -481,3 +494,32 @@ export const retireDocumentForNewVersion = async ({
       ? coverages.map((coverage) => coverage.taxInvoiceDocumentId)
       : [];
   });
+
+/** Corrections can change party identities and quantities; discard obsolete links atomically. */
+export const invalidateDocumentCoverage = async (
+  tx: Prisma.TransactionClient,
+  documentId: number,
+): Promise<number[]> => {
+  const where = { OR: [{ invoiceDocumentId: documentId }, { taxInvoiceDocumentId: documentId }] };
+  const coverages = await tx.documentTaxCoverage.findMany({
+    where,
+    select: { invoiceDocumentId: true, taxInvoiceDocumentId: true },
+  });
+  await tx.documentTaxCoverage.deleteMany({ where });
+  for (const invoiceId of new Set(coverages.map((coverage) => coverage.invoiceDocumentId)))
+    await refreshInvoiceTaxFlag(tx, invoiceId);
+  const candidates = [
+    ...new Set([documentId, ...coverages.map((coverage) => coverage.taxInvoiceDocumentId)]),
+  ];
+  const taxes = await tx.document.findMany({
+    where: { id: { in: candidates }, documentTypeId: TAX_INVOICE_TYPE_ID, isCurrent: true },
+    select: { id: true },
+  });
+  const ids = taxes.map((tax) => tax.id);
+  if (ids.length)
+    await tx.document.updateMany({
+      where: { id: { in: ids } },
+      data: { taxCoverageStatus: TaxCoverageStatus.NO_CANDIDATES },
+    });
+  return ids;
+};

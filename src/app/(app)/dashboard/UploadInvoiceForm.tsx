@@ -30,13 +30,31 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { useRouter } from "@/i18n/navigation";
-import type { PartyChoices, PartySelection } from "@/lib/counterparties/schema";
-import { uploadDocumentBatch } from "@/lib/documents/upload-batch";
+import type { PartyChoices } from "@/lib/counterparties/schema";
+import {
+  type PendingPartySelection,
+  type UploadBatchProgress,
+  getPartyRetrySourcePages,
+  reconcilePartyRetry,
+  uploadDocumentBatch,
+} from "@/lib/documents/upload-batch";
 import { PartyChoiceDialog } from "./PartyChoiceDialog";
 
 type UploadDocumentValues = {
   document: File[];
 };
+
+const acceptedDocuments = [
+  ".pdf",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".xls",
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "application/vnd.ms-excel",
+];
 
 const parseVersionDate = (value: string) => {
   const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -71,10 +89,15 @@ export function UploadDocumentForm() {
   const [versionSelections, setVersionSelections] = useState<
     Array<{ previous: InvoiceVersionSummary; uploaded: InvoiceVersionSummary }>
   >([]);
-  const [partySelections, setPartySelections] = useState<
-    Array<{ file: File; selection: PartySelection; choices: PartyChoices }>
-  >([]);
+  const [partySelections, setPartySelections] = useState<PendingPartySelection[]>([]);
   const [partyError, setPartyError] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<UploadBatchProgress | null>(null);
+  const [versionError, setVersionError] = useState<string | null>(null);
+  const [partyDialogVersion, setPartyDialogVersion] = useState(0);
+  const busy = isPending || isUploading;
+  const currentPartySelection = partySelections[0];
+  const retrySourcePages = getPartyRetrySourcePages(partySelections);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const form = useForm<UploadDocumentValues>({
     defaultValues: {
@@ -83,16 +106,14 @@ export function UploadDocumentForm() {
   });
 
   const selectFiles = (files: File[]) => {
-    if (files.length === 0) {
+    if (busy || files.length === 0) {
       return;
     }
 
-    const supportedFiles = files.filter(
-      (file) =>
-        file.type === "application/pdf" ||
-        file.type === "application/vnd.ms-excel" ||
-        file.name.toLocaleLowerCase("en-US").endsWith(".xls"),
-    );
+    const supportedFiles = files.filter((file) => {
+      const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+      return acceptedDocuments.includes(file.type) || acceptedDocuments.includes(extension);
+    });
 
     if (supportedFiles.length === 0) {
       setSelectedFiles([]);
@@ -117,6 +138,11 @@ export function UploadDocumentForm() {
       failed: actionResult.failedCount,
       replacements: actionResult.replacementCount,
     });
+    const reviewCount = actionResult.results.filter(
+      (item) => !item.errorKey && item.reviewRequired,
+    ).length;
+    const reviewSummary =
+      reviewCount > 0 ? t("messages.reviewSummary", { count: reviewCount }) : null;
     const replacementEntries = actionResult.results
       .filter((item) => Number.isInteger(item.replacedDocumentId))
       .map((item) =>
@@ -133,7 +159,7 @@ export function UploadDocumentForm() {
         : null;
     const successMessage =
       actionResult.results.length > 0
-        ? [summary, replacementDetails].filter(Boolean).join(" ")
+        ? [summary, reviewSummary, replacementDetails].filter(Boolean).join(" ")
         : null;
 
     if (failedItems.length === 0) {
@@ -174,7 +200,8 @@ export function UploadDocumentForm() {
     };
   };
 
-  const onSubmit = () => {
+  const onSubmit = async () => {
+    if (busy || currentPartySelection) return;
     const files = selectedFiles;
 
     if (files.length === 0) {
@@ -182,11 +209,19 @@ export function UploadDocumentForm() {
       return;
     }
 
-    startTransition(async () => {
-      const { actionResult, requestFailedFile, remainingFiles } = await uploadDocumentBatch(
-        files,
-        uploadDocuments,
-      );
+    setIsUploading(true);
+    setResult({ error: null, success: null });
+    try {
+      const {
+        actionResult,
+        requestFailedFile,
+        remainingFiles,
+        partySelections: unknownParties,
+      } = await uploadDocumentBatch(files, uploadDocuments, (progress) => {
+        setUploadProgress(progress);
+        if (progress.completed.results.length > 0)
+          setResult(formatActionResult(progress.completed));
+      });
       const formatted = formatActionResult(actionResult);
       const requestError = requestFailedFile
         ? `${requestFailedFile}: ${t("messages.requestFailed")}`
@@ -199,54 +234,69 @@ export function UploadDocumentForm() {
         item.versionSelection ? [item.versionSelection] : [],
       );
       if (pendingSelections.length > 0) setVersionSelections(pendingSelections);
-      const unknownParties = actionResult.results.flatMap((item, index) =>
-        item.partySelection && files[index]
-          ? [{ file: files[index], selection: item.partySelection, choices: {} }]
-          : [],
-      );
       if (unknownParties.length) setPartySelections((current) => [...current, ...unknownParties]);
       setSelectedFiles(remainingFiles);
       if (remainingFiles.length === 0) form.reset();
       else form.setValue("document", remainingFiles);
       if (fileInputRef.current) fileInputRef.current.value = "";
-      if (actionResult.results.length > 0) router.refresh();
-    });
+      if (actionResult.results.length > 0) startTransition(() => router.refresh());
+    } catch {
+      setResult({ error: t("messages.requestFailed"), success: null });
+    } finally {
+      setUploadProgress(null);
+      setIsUploading(false);
+    }
   };
 
   const confirmParties = (choices: PartyChoices) => {
-    const current = partySelections[0];
-    if (!current) return;
+    const current = currentPartySelection;
+    if (!current || busy) return;
     setPartyError(null);
     startTransition(async () => {
       const data = new FormData();
       data.append("document", current.file);
       const combined = { ...current.choices, ...choices };
       data.append("partyChoices", JSON.stringify(combined));
+      if (current.sourcePages) data.append("sourcePages", JSON.stringify(current.sourcePages));
+      if (retrySourcePages.length > 0)
+        data.append("retrySourcePages", JSON.stringify(retrySourcePages));
       try {
         const actionResult = await uploadDocuments(data);
         const item = actionResult.results[0];
-        const nextSelection = item?.partySelection;
-        if (nextSelection) {
-          setPartySelections((queue) => [
-            { ...current, selection: nextSelection, choices: combined },
-            ...queue.slice(1),
-          ]);
-          return;
-        }
-        if (actionResult.errorKey || (item?.errorKey && item.errorKey !== "duplicateDocument")) {
+        if (actionResult.errorKey || !item) {
           setPartyError(
             actionResult.errorKey
               ? t(`messages.${actionResult.errorKey}`)
-              : item?.errorKey === "partyResolutionFailed" && item.detail
-                ? counterpartiesT(`errors.${item.detail}`)
-                : t("messages.partyResolutionFailed"),
+              : t("messages.requestFailed"),
           );
           return;
         }
-        const nextVersion = item?.versionSelection;
-        if (nextVersion) setVersionSelections((queue) => [...queue, nextVersion]);
+        if (item.partySelection) {
+          const selection = item.partySelection;
+          setPartySelections((queue) => [
+            { ...current, selection, choices: combined },
+            ...queue.slice(1),
+          ]);
+          setPartyDialogVersion((version) => version + 1);
+          return;
+        }
+        if (item.errorKey && item.errorKey !== "duplicateDocument") {
+          setPartyError(
+            item.errorKey === "partyResolutionFailed" && item.detail
+              ? counterpartiesT(`errors.${item.detail}`)
+              : t("messages.partyResolutionFailed"),
+          );
+          return;
+        }
+        const nextVersions = actionResult.results.flatMap((result) =>
+          result.versionSelection ? [result.versionSelection] : [],
+        );
+        if (nextVersions.length > 0) setVersionSelections((queue) => [...queue, ...nextVersions]);
         setResult(formatActionResult(actionResult));
-        setPartySelections((queue) => queue.slice(1));
+        setPartySelections((queue) =>
+          reconcilePartyRetry(queue, current, retrySourcePages, actionResult.results.slice(1)),
+        );
+        setPartyDialogVersion((version) => version + 1);
         router.refresh();
       } catch {
         setPartyError(t("messages.requestFailed"));
@@ -283,17 +333,18 @@ export function UploadDocumentForm() {
   };
 
   const selectVersion = (documentId: number) => {
+    setVersionError(null);
     startTransition(async () => {
-      const actionResult = await selectInvoiceVersion({ documentId, locale });
-
-      if (actionResult.errorKey) {
-        setResult({ error: t(`messages.${actionResult.errorKey}`), success: null });
-        return;
-      }
-
-      setVersionSelections((selections) => selections.slice(1));
-      if (versionSelections.length <= 1) {
-        router.refresh();
+      try {
+        const actionResult = await selectInvoiceVersion({ documentId, locale });
+        if (actionResult.errorKey) {
+          setVersionError(t(`messages.${actionResult.errorKey}`));
+          return;
+        }
+        setVersionSelections((selections) => selections.slice(1));
+        if (versionSelections.length <= 1) router.refresh();
+      } catch {
+        setVersionError(t("messages.requestFailed"));
       }
     });
   };
@@ -304,7 +355,7 @@ export function UploadDocumentForm() {
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          onSubmit();
+          return onSubmit();
         }}
       >
         <FormField
@@ -316,8 +367,9 @@ export function UploadDocumentForm() {
               <FormControl>
                 <FileDropzone
                   ref={fileInputRef}
-                  accept="application/pdf,.xls,application/vnd.ms-excel"
+                  accept={acceptedDocuments.join(",")}
                   active={isDragging}
+                  disabled={busy}
                   multiple
                   description={t("dropzoneBody")}
                   hint={
@@ -348,7 +400,6 @@ export function UploadDocumentForm() {
                   onDrop={(event) => {
                     event.preventDefault();
                     setIsDragging(false);
-                    selectFiles(Array.from(event.dataTransfer.files ?? []));
                   }}
                   onFileSelect={(files) => {
                     selectFiles(files);
@@ -373,21 +424,35 @@ export function UploadDocumentForm() {
           </p>
         ) : null}
 
-        <Button disabled={isPending || partySelections.length > 0} type="submit">
-          {isPending ? <LoaderCircle className="animate-spin" /> : null}
-          {isPending ? t("pending") : t("submit")}
+        {uploadProgress ? (
+          <output aria-live="polite" className="grid gap-1 text-sm">
+            <span className="break-all">
+              {t("processingFile", {
+                current: uploadProgress.current,
+                total: uploadProgress.total,
+                fileName: uploadProgress.fileName,
+              })}
+            </span>
+            <span className="muted">{t("scannedFilesHint")}</span>
+          </output>
+        ) : null}
+        <Button disabled={busy || partySelections.length > 0} type="submit">
+          {busy ? <LoaderCircle className="animate-spin" /> : null}
+          {busy ? t("pending") : t("submit")}
         </Button>
       </form>
-      {partySelections[0] ? (
+      {currentPartySelection ? (
         <PartyChoiceDialog
-          key={`${partySelections[0].file.name}:${partySelections[0].selection.questions.map((q) => q.role).join(",")}`}
-          selection={partySelections[0].selection}
-          fileName={partySelections[0].file.name}
-          pending={isPending}
+          key={partyDialogVersion}
+          selection={currentPartySelection.selection}
+          fileName={currentPartySelection.fileName}
+          pending={busy}
           error={partyError}
+          retryRelated={retrySourcePages.length > 0}
           onConfirm={confirmParties}
           onCancel={() => {
             setPartySelections((queue) => queue.slice(1));
+            setPartyDialogVersion((version) => version + 1);
             setPartyError(null);
           }}
         />
@@ -441,6 +506,11 @@ export function UploadDocumentForm() {
                 );
               })}
             </div>
+          ) : null}
+          {versionError ? (
+            <p role="alert" className="text-sm text-[color:var(--destructive)]">
+              {versionError}
+            </p>
           ) : null}
           <AlertDialogFooter>
             <p className="mr-auto text-xs text-[color:var(--ink-soft)]">

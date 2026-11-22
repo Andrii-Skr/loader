@@ -8,6 +8,7 @@ declare module "pg" {
 
   export interface PoolConfig {
     connectionString?: string;
+    connectionTimeoutMillis?: number;
   }
 
   export class Pool {
@@ -16,6 +17,11 @@ declare module "pg" {
       text: string,
       params?: unknown[],
     ): Promise<QueryResult<TRow>>;
+    query<TRow extends QueryResultRow = QueryResultRow>(config: {
+      text: string;
+      values?: unknown[];
+      query_timeout?: number;
+    }): Promise<QueryResult<TRow>>;
     end(): Promise<void>;
   }
 }

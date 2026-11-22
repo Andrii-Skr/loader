@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DocumentStatus, Prisma } from "@/generated/prisma/client";
+import { readOcrDraft } from "@/lib/documents/ocr-draft";
 
 const parserMocks = vi.hoisted(() => ({
   parse: vi.fn(),
@@ -39,6 +40,47 @@ vi.mock("@/lib/counterparties/service", () => ({
 import { ingestInvoiceDocument, ingestVatInvoice } from "@/lib/pdf/persist";
 
 describe("ingestVatInvoice", () => {
+  it("stores every source row as one authoritative JSON snapshot when a price is unreadable", async () => {
+    const parsed = createParsedInvoice({ lineItems: [createLineItem('Газета "Демо" №5')] });
+    const full = parsed.lineItems[0];
+    const document = await ingestInvoiceDocument({
+      documentId: 101,
+      contour: "RU",
+      rawText: "original OCR evidence",
+      parsed: {
+        ...parsed,
+        reviewRequired: false,
+        incompleteLineItems: [
+          {
+            lineNo: 2,
+            description: 'Газета "Демо" №6',
+            unitName: "шт",
+            quantity: "6600",
+            unitPrice: null,
+            vatRate: "20",
+            lineBaseAmount: null,
+            lineVatAmount: null,
+            lineTotalAmount: "110286.00",
+            rawRowText: "2 Демо шт 6600 1671 110286-00",
+          },
+        ],
+      },
+    });
+    expect(document.extractionStatus).toBe(DocumentStatus.NEEDS_REVIEW);
+    expect(document.reviewRequired).toBe(true);
+    const update = prismaState.tx.document.update.mock.calls.at(-1)?.[0].data;
+    const snapshot = readOcrDraft(update?.ocrDraft);
+    expect(snapshot?.rows).toHaveLength(2);
+    expect(snapshot?.rows[0].sourceLineNo).toBe(full.lineNo);
+    expect(snapshot?.rows[1]).toMatchObject({
+      id: null,
+      sourceLineNo: 2,
+      rawRowText: expect.stringContaining("1671"),
+      values: { quantity: "6600", unitPrice: null, lineTotalAmount: "110286.00" },
+    });
+    expect(update).not.toHaveProperty("lineItems");
+    expect(parserMocks.parsePublicationIssueDescription).not.toHaveBeenCalled();
+  });
   it("stores ordinary RU invoices with RUB and Russian publication matching", async () => {
     const document = await ingestInvoiceDocument({
       documentId: 101,
@@ -68,6 +110,24 @@ describe("ingestVatInvoice", () => {
       canonicalIssueNumber: "04-26",
     });
     const document = await ingestVatInvoice({ documentId: 101, contour: "UA", rawText: "raw" });
+    expect(document.reviewRequired).toBe(true);
+    expect(document.extractionStatus).toBe(DocumentStatus.NEEDS_REVIEW);
+  });
+  it("persists server-derived OCR warnings even when every financial check passes", async () => {
+    parserMocks.parse.mockReturnValue(
+      createParsedInvoice({ lineItems: [createLineItem('ж-л "Філворди" №4')] }),
+    );
+    parserMocks.parsePublicationIssueDescription.mockReturnValue({
+      publicationName: "Філворди",
+      rawIssueNumber: "4",
+      canonicalIssueNumber: "04-26",
+    });
+    const document = await ingestVatInvoice({
+      documentId: 101,
+      contour: "UA",
+      rawText: "raw",
+      forceReview: true,
+    });
     expect(document.reviewRequired).toBe(true);
     expect(document.extractionStatus).toBe(DocumentStatus.NEEDS_REVIEW);
   });

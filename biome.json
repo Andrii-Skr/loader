@@ -7,7 +7,9 @@
       "coverage",
       "playwright-report",
       "test-results",
-      "src/generated/prisma"
+      "src/generated/prisma",
+      "ocr/target",
+      "tmp/ocr-*"
     ]
   },
   "formatter": {

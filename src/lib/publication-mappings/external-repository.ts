@@ -46,6 +46,7 @@ const pool =
   globalForExternalEditionPool.externalEditionPool ??
   new Pool({
     connectionString: getExternalEditionConnectionString(),
+    connectionTimeoutMillis: 2_500,
   });
 
 if (process.env.NODE_ENV !== "production") {
@@ -90,6 +91,45 @@ const tokenizeExternalSearchQuery = (query: string) =>
 
 const compactIssueNumberSearchQuery = (query: string) =>
   query.toLocaleLowerCase("uk-UA").replace(ISSUE_NUMBER_COMPACT_PATTERN, "");
+
+export const listExternalEditionsForOcr = async (): Promise<ExternalEditionRecord[]> => {
+  const schemaSql = quoteSchemaIdentifier(getExternalEditionSchema());
+  const query = {
+    text: `
+      SELECT "КодИздания" AS id, "Издание" AS name
+      FROM ${schemaSql}."Издание"
+      WHERE COALESCE("Устарело", FALSE) = FALSE AND "Издание" IS NOT NULL
+    `,
+    query_timeout: 2_500,
+  };
+  const result = await pool.query<ExternalEditionRecord>(query);
+  return result.rows;
+};
+
+export const findExternalIssuesForOcr = async (
+  requests: { editionId: number; number: string }[],
+) => {
+  if (!requests.length) return [];
+  const schemaSql = quoteSchemaIdentifier(getExternalEditionSchema());
+  const query = {
+    text: `
+      WITH requested AS (
+        SELECT DISTINCT *
+        FROM unnest($1::int[], $2::text[]) AS input(edition_id, issue_number)
+      )
+      SELECT DISTINCT requested.edition_id AS "editionId",
+        issue."КодНомера" AS id, issue."Номер" AS number
+      FROM requested
+      JOIN ${schemaSql}."ПриходТовар" goods ON goods."КодИздания" = requested.edition_id
+      JOIN ${schemaSql}."Номер_Издания" issue ON issue."КодНомера" = goods."КодНомера"
+        AND lower(trim(issue."Номер")) = requested.issue_number
+    `,
+    values: [requests.map((row) => row.editionId), requests.map((row) => row.number)],
+    query_timeout: 2_500,
+  };
+  const result = await pool.query<{ editionId: number; id: number; number: string }>(query);
+  return result.rows;
+};
 
 export const searchExternalEditions = async (query: string) => {
   const schemaSql = quoteSchemaIdentifier(getExternalEditionSchema());

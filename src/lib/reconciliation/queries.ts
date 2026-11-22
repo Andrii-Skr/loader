@@ -2,6 +2,7 @@ import { cache } from "react";
 
 import { Pool } from "pg";
 
+import { DocumentStatus, Prisma } from "@/generated/prisma/client";
 import { getDocumentMappingStatus } from "@/lib/documents/mapping-status";
 import { prisma } from "@/lib/prisma";
 import {
@@ -119,6 +120,9 @@ export const getMonthlyReconciliationReport = cache(async (monthKey: string) => 
     prisma.document.findMany({
       where: {
         isCurrent: true,
+        reviewRequired: false,
+        extractionStatus: DocumentStatus.PROCESSED,
+        ocrDraft: { equals: Prisma.DbNull },
         documentDate: {
           gte: month.start,
           lt: month.end,
