@@ -303,18 +303,31 @@ describe("default invoice upload extraction", () => {
     expect(state.rust).toHaveBeenCalledTimes(1);
   });
 
-  it("uses a reconciled visible-text invoice without running OCR", async () => {
-    vi.stubEnv("LOADER_PDF_OCR", "rust");
-    const file = await pdfFile("visible-payment", 1);
-    const text = completeInvoice(9003, 150);
-    state.extractVisible.mockResolvedValueOnce([{ text }]);
-    state.rust.mockClear();
+  it.each([
+    { engine: "rust", mode: "Rust" },
+    { engine: "legacy", mode: "legacy" },
+    { engine: undefined, mode: "unconfigured production" },
+  ])(
+    "uses a reconciled visible-text invoice without OCR in $mode mode",
+    async ({ engine, mode }) => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("LOADER_PDF_OCR", engine);
+      vi.stubEnv("LOADER_OCR_BINARY", undefined);
+      vi.stubEnv("LOADER_OCR_MODELS_DIR", undefined);
+      vi.stubEnv("LOADER_OCR_ORT_LIBRARY", undefined);
+      const file = await pdfFile(`visible-payment-${mode}`, 1);
+      const text = completeInvoice(9003, 150);
+      state.extractVisible.mockResolvedValueOnce([{ text }]);
+      state.rust.mockClear();
+      state.extract.mockClear();
 
-    await expect(prepareInvoiceFiles(file)).resolves.toEqual([
-      { file, extractedText: text, ocrEngine: "text" },
-    ]);
-    expect(state.rust).not.toHaveBeenCalled();
-  });
+      await expect(prepareInvoiceFiles(file)).resolves.toEqual([
+        { file, extractedText: text, ocrEngine: "text" },
+      ]);
+      expect(state.rust).not.toHaveBeenCalled();
+      expect(state.extract).not.toHaveBeenCalled();
+    },
+  );
 
   it("reports Rust failure and retries the same bytes without legacy fallback", async () => {
     vi.stubEnv("LOADER_PDF_OCR", undefined);

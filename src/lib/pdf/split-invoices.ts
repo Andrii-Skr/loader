@@ -343,11 +343,16 @@ async function getRustPages(file: File): Promise<ExtractedPages> {
   }
 }
 
-async function getPdfPagesForRustImport(file: File, bytes: Uint8Array): Promise<ExtractedPages> {
+function groupPdfPages(pages: PdfPageDetails[], engine: ExtractionSource) {
+  const texts = pages.map((page) => page.text);
+  return engine === "legacy" ? groupInvoicePages(texts, pages) : groupRustInvoicePages(texts);
+}
+
+async function readVerifiedPdfTextLayer(bytes: Uint8Array, engine: "legacy" | "rust") {
   try {
     const pages = await extractVisiblePdfPages(bytes);
     if (pages) {
-      const groups = groupRustInvoicePages(pages.map(({ text }) => text));
+      const groups = groupPdfPages(pages, engine);
       if (
         groups.length &&
         groups.every(({ text }) => {
@@ -360,12 +365,12 @@ async function getPdfPagesForRustImport(file: File, bytes: Uint8Array): Promise<
           );
         })
       )
-        return { pages, source: "text" };
+        return pages;
     }
   } catch {
     // A text layer can be incomplete or unsuitable for reconstructing the table.
   }
-  return getRustPages(file);
+  return null;
 }
 
 export const preparePdfInvoices = async (
@@ -417,21 +422,22 @@ async function preparePdf(
   sourcePages?: number[],
 ): Promise<PreparedInvoiceFile[]> {
   const { pages: details, source } = await getCachedPages(bytes, ocrEngine, async () => {
-    if (ocrEngine === "rust") return getPdfPagesForRustImport(file, bytes);
-    if (ocrEngine === "legacy")
-      return { pages: await extractPdfPageDetails(bytes), source: "legacy" };
-    const pages = await extractVisiblePdfPages(bytes);
-    if (!pages) throw textPdfRequired();
-    return { pages, source: "text" };
+    if (ocrEngine === "text") {
+      const pages = await extractVisiblePdfPages(bytes);
+      if (!pages) throw textPdfRequired();
+      return { pages, source: "text" };
+    }
+    const pages = await readVerifiedPdfTextLayer(bytes, ocrEngine);
+    if (pages) return { pages, source: "text" };
+    if (ocrEngine === "rust") return getRustPages(file);
+    return { pages: await extractPdfPageDetails(bytes), source: "legacy" };
   });
-  const pages = details.map((page) => page.text);
-  let groups =
-    ocrEngine === "legacy" ? groupInvoicePages(pages, details) : groupRustInvoicePages(pages);
+  let groups = groupPdfPages(details, ocrEngine);
   if (sourcePages) {
     groups = groups.filter((group) => group.pageNumbers.join(",") === sourcePages.join(","));
     if (groups.length !== 1) throw invalidPages();
   }
-  if (groups.length === 1 && groups[0].pageNumbers.length === pages.length) {
+  if (groups.length === 1 && groups[0].pageNumbers.length === details.length) {
     return [
       {
         file,
@@ -443,7 +449,7 @@ async function preparePdf(
   }
   try {
     const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
-    if (ocrEngine !== "legacy" && pdf.getPageCount() !== pages.length)
+    if (source !== "legacy" && pdf.getPageCount() !== details.length)
       throw new PdfExtractionError("pdfReadFailed", "Invalid invoice pages");
     const prepared: PreparedInvoiceFile[] = [];
     for (const group of groups) {

@@ -68,9 +68,9 @@ LOADER_OCR_ORT_LIBRARY=/opt/loader-ocr/libonnxruntime.dylib
 
 Use a binary and ONNX Runtime library built for the server's OS and architecture. The bundled
 asset setup currently targets macOS arm64. When OCR is enabled, production installations without
-Rust paths configured use the existing PDF extractor. `LOADER_PDF_OCR=rust` selects Rust for PDFs,
-and `LOADER_PDF_OCR=legacy` selects the existing extractor. PNG and JPEG require Rust. If Rust fails
-to run, Loader reports an OCR error.
+Rust paths configured use the existing extractor when the PDF text layer cannot be verified.
+`LOADER_PDF_OCR=rust` selects Rust as the PDF fallback, and `LOADER_PDF_OCR=legacy` selects the
+existing extractor. PNG and JPEG require Rust. If Rust fails to run, Loader reports an OCR error.
 
 ## Browser E2E
 
