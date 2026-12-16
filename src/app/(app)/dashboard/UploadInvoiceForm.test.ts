@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
+  ocrEnabled: false,
   files: [] as File[],
   uploading: false,
   versions: [] as unknown[],
@@ -49,12 +50,18 @@ vi.mock("next-intl", () => ({
     key === "messages.reviewSummary" ? `${key}:${values?.count}` : key,
 }));
 vi.mock("@/i18n/navigation", () => ({ useRouter: () => ({ refresh: state.refresh }) }));
+vi.mock("@/lib/pdf/ocr-config", () => ({
+  get invoiceOcrEnabled() {
+    return state.ocrEnabled;
+  },
+}));
 vi.mock("@/app/actions/documents", () => ({
   uploadDocuments: state.upload,
   selectInvoiceVersion: state.selectVersion,
 }));
 import { UploadDocumentForm } from "./UploadInvoiceForm";
 beforeEach(() => {
+  state.ocrEnabled = false;
   vi.clearAllMocks();
   state.upload.mockReset();
   state.selectVersion.mockReset();
@@ -134,6 +141,19 @@ it.each(["Скан.PNG", "Скан.JPG", "Скан.JPEG"])("asks for a supported
   expect(dropzone.props.accept.split(",")).not.toContain(extension);
   dropzone.props.onFileSelect([new File(["scan"], name)]);
   expect(state.setResult).toHaveBeenCalledWith({ error: "messages.missingPdf", success: null });
+  expect(state.upload).not.toHaveBeenCalled();
+});
+
+it("accepts images in the upload form when OCR is enabled", () => {
+  state.ocrEnabled = true;
+  const tree = UploadDocumentForm();
+  const field = tree.props.children[0].props.children[0];
+  const dropzone = field.props.render().props.children[1].props.children;
+  const image = new File(["scan"], "Скан.PNG");
+
+  expect(dropzone.props.accept.split(",")).toContain(".png");
+  dropzone.props.onFileSelect([image]);
+  expect(state.setFiles).toHaveBeenCalledWith([image]);
   expect(state.upload).not.toHaveBeenCalled();
 });
 

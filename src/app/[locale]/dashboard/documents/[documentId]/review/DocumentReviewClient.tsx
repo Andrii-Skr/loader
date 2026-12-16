@@ -188,7 +188,7 @@ export function DocumentReviewClient({
   const t = useTranslations("DocumentReview");
   const locale = useLocale();
   const router = useRouter();
-  const [refreshing, startRefresh] = useTransition();
+  const [navigating, startNavigation] = useTransition();
   const [feedback, setFeedback] = useState<{ kind: "error" | "success"; text: string } | null>(
     null,
   );
@@ -207,7 +207,7 @@ export function DocumentReviewClient({
     // Keep edits made during a refresh on their original optimistic-lock token.
     if (!form.formState.isDirty) form.reset(data.values);
   }, [data.values, form]);
-  const busy = form.formState.isSubmitting || refreshing;
+  const busy = form.formState.isSubmitting || navigating;
   const sourceUrl = `/api/documents/${data.values.documentId}/source`;
   const partyOptions = (options: ReviewPartyOption[]) =>
     options.map((party) => ({ value: String(party.id), label: `${party.name} · ${party.taxId}` }));
@@ -221,6 +221,10 @@ export function DocumentReviewClient({
         setFeedback({ kind: "error", text: t(`errors.${result.errorKey}`) });
         return;
       }
+      if (values.intent === "confirm") {
+        startNavigation(() => router.replace(`/dashboard/documents/${values.documentId}`));
+        return;
+      }
       form.reset({
         ...values,
         expectedUpdatedAt: result.updatedAt ?? values.expectedUpdatedAt,
@@ -230,11 +234,8 @@ export function DocumentReviewClient({
           draftKey: result.draftKeys?.[index] ?? row.draftKey,
         })),
       });
-      setFeedback({
-        kind: "success",
-        text: t(values.intent === "confirm" ? "confirmed" : "draftSaved"),
-      });
-      startRefresh(() => router.refresh());
+      setFeedback({ kind: "success", text: t("draftSaved") });
+      startNavigation(() => router.refresh());
     } catch {
       setFeedback({ kind: "error", text: t("errors.saveFailed") });
     }

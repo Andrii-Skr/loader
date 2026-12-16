@@ -118,7 +118,10 @@ test("an unresolved OCR cell survives draft save and reload until explicitly cor
     expect(readOcrDraft(unresolved.ocrDraft)?.rows[0].values.unitPrice).toBeNull();
     await prices.first().fill("50");
     await page.getByRole("button", { name: t.confirm, exact: true }).click();
-    await expect(page.getByRole("status")).toContainText(t.confirmed);
+    await expect(page).toHaveURL(`/ru/dashboard/documents/${documentId}`);
+    await expect(
+      page.getByRole("cell", { name: "E2E corrected description", exact: true }),
+    ).toBeVisible();
     const confirmed = await load();
     expect(confirmed.ocrDraft).toBeNull();
     expect(confirmed.extractionStatus).toBe("PROCESSED");

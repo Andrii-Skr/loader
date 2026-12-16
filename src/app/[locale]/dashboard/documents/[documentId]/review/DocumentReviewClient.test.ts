@@ -6,6 +6,7 @@ const state = vi.hoisted(() => ({
   reset: vi.fn(),
   setError: vi.fn(),
   refresh: vi.fn(),
+  replace: vi.fn(),
   feedback: vi.fn(),
   dirty: false,
   hook: 0,
@@ -31,7 +32,7 @@ vi.mock("next-intl", () => ({
 }));
 vi.mock("@/i18n/navigation", () => ({
   Link: () => null,
-  useRouter: () => ({ refresh: state.refresh }),
+  useRouter: () => ({ refresh: state.refresh, replace: state.replace }),
 }));
 vi.mock("@/app/actions/document-review", () => ({ updateDocumentReview: state.save }));
 vi.mock("react-hook-form", async () => ({
@@ -132,6 +133,7 @@ it("uses the returned lock token and persisted line IDs for the next save", asyn
     }),
   );
   expect(state.refresh).toHaveBeenCalledOnce();
+  expect(state.replace).not.toHaveBeenCalled();
 });
 
 it("retains edits and shows field errors when the server rejects a stale or invalid save", async () => {
@@ -170,6 +172,28 @@ function click(tree: unknown, label: string): boolean {
   }
   return click(props.children, label);
 }
+
+it("returns to the document after confirmation succeeds", async () => {
+  state.save.mockResolvedValue({ errorKey: null });
+  expect(click(render(), "confirm")).toBe(true);
+
+  await vi.waitFor(() => expect(state.replace).toHaveBeenCalledWith("/dashboard/documents/7"));
+  expect(state.save).toHaveBeenCalledWith({
+    locale: "ru",
+    values: expect.objectContaining({ documentId: 7, intent: "confirm" }),
+  });
+  expect(state.refresh).not.toHaveBeenCalled();
+});
+
+it("stays on the review page if confirmation fails", async () => {
+  state.save.mockResolvedValue({ errorKey: "staleDocument" });
+  expect(click(render(), "confirm")).toBe(true);
+
+  await vi.waitFor(() =>
+    expect(state.feedback).toHaveBeenCalledWith({ kind: "error", text: "errors.staleDocument" }),
+  );
+  expect(state.replace).not.toHaveBeenCalled();
+});
 
 it("previews a lower total from incomplete OCR rows before replacing document totals", () => {
   state.values.totalAmount = "20";

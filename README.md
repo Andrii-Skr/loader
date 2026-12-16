@@ -31,9 +31,9 @@ an existing `PostgreSQL` database.
 
 ## Import invoices
 
-Upload a text-based PDF or XLS in the dashboard. The application reads the PDF text layer and
-asks for a text-based PDF when the file has scanned pages. OCR is paused for uploads and previews.
-The [OCR setup instructions](ocr/README.md) cover the standalone recognition tools.
+Upload a PDF, PNG, JPEG or XLS in the dashboard. The application reads a usable PDF text layer
+directly and uses OCR for scans and images. Rust OCR is enabled in the app and disabled when
+`NODE_ENV=test`. The [OCR setup instructions](ocr/README.md) cover the standalone recognition tools.
 
 If a counterparty needs confirmation, the upload form opens the directory selection. After
 confirmation, Loader rechecks the other invoices awaiting confirmation in the same PDF.

@@ -112,7 +112,10 @@ for (const { documentTypeId, contour } of [
       ).toBe(true);
       await page.getByLabel(t.total, { exact: true }).last().fill("120");
       await page.getByRole("button", { name: t.confirm, exact: true }).click();
-      await expect(page.getByRole("status")).toContainText(t.confirmed);
+      await expect(page).toHaveURL(`/ru/dashboard/documents/${document.id}`);
+      await expect(
+        page.getByRole("cell", { name: "E2E corrected row", exact: true }),
+      ).toBeVisible();
       const confirmed = await prisma.document.findUniqueOrThrow({
         where: { id: document.id },
         include: { lineItems: true },
@@ -126,7 +129,8 @@ for (const { documentTypeId, contour } of [
         expect(confirmed.lineItems[0].lineTotalAmount).toBeNull();
         expect(confirmed.vatAmount?.toString()).toBe("20");
       }
-      // Save again without reloading: the optimistic-lock token must stay usable after rematching.
+      await page.getByRole("link", { name: t.reviewLink, exact: true }).click();
+      await expect(page.getByRole("heading", { name: t.title, exact: true })).toBeVisible();
       await page.getByRole("button", { name: t.saveDraft, exact: true }).click();
       await expect(page.getByRole("status")).toContainText(t.draftSaved);
       await expect(page.getByRole("button", { name: t.saveDraft, exact: true })).toBeEnabled();

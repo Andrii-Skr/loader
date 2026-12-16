@@ -1,2 +1,2 @@
-// The application currently accepts invoices with an embedded text layer only.
-export const invoiceOcrEnabled = false;
+// Tests exercise the upload flow without starting the OCR engine.
+export const invoiceOcrEnabled = process.env.NODE_ENV !== "test";

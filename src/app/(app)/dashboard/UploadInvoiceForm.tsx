@@ -40,6 +40,7 @@ import {
   retryOtherPendingInvoices,
   uploadDocumentBatch,
 } from "@/lib/documents/upload-batch";
+import { invoiceOcrEnabled } from "@/lib/pdf/ocr-config";
 import { PartyChoiceDialog } from "./PartyChoiceDialog";
 
 type UploadDocumentValues = {
@@ -47,6 +48,7 @@ type UploadDocumentValues = {
 };
 
 const acceptedDocuments = [".pdf", ".xls", "application/pdf", "application/vnd.ms-excel"];
+const acceptedImages = [".png", ".jpg", ".jpeg", "image/png", "image/jpeg"];
 
 const parseVersionDate = (value: string) => {
   const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -71,6 +73,12 @@ export function UploadDocumentForm() {
   const locale = useLocale();
   const t = useTranslations("UploadForm");
   const counterpartiesT = useTranslations("Counterparties");
+  const acceptedFormats = invoiceOcrEnabled
+    ? [...acceptedDocuments, ...acceptedImages]
+    : acceptedDocuments;
+  const missingFileMessage = invoiceOcrEnabled
+    ? "messages.missingOcrDocument"
+    : "messages.missingPdf";
   const [isPending, startTransition] = useTransition();
   const [isDragging, setIsDragging] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -104,12 +112,12 @@ export function UploadDocumentForm() {
 
     const supportedFiles = files.filter((file) => {
       const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
-      return acceptedDocuments.includes(file.type) || acceptedDocuments.includes(extension);
+      return acceptedFormats.includes(file.type) || acceptedFormats.includes(extension);
     });
 
     if (supportedFiles.length === 0) {
       setSelectedFiles([]);
-      setResult({ error: t("messages.missingPdf"), success: null });
+      setResult({ error: t(missingFileMessage), success: null });
       form.setValue("document", [], { shouldValidate: true });
       return;
     }
@@ -197,7 +205,7 @@ export function UploadDocumentForm() {
     const files = selectedFiles;
 
     if (files.length === 0) {
-      setResult({ error: t("messages.missingPdf"), success: null });
+      setResult({ error: t(missingFileMessage), success: null });
       return;
     }
 
@@ -372,7 +380,7 @@ export function UploadDocumentForm() {
               <FormControl>
                 <FileDropzone
                   ref={fileInputRef}
-                  accept={acceptedDocuments.join(",")}
+                  accept={acceptedFormats.join(",")}
                   active={isDragging}
                   disabled={busy}
                   multiple
@@ -380,7 +388,7 @@ export function UploadDocumentForm() {
                   hint={
                     selectedFiles.length > 0
                       ? t("selectedFilesHint", { count: selectedFiles.length })
-                      : t("dropzoneHint")
+                      : t(invoiceOcrEnabled ? "dropzoneOcrHint" : "dropzoneHint")
                   }
                   id="document"
                   title={t("dropzoneTitle")}
@@ -434,7 +442,7 @@ export function UploadDocumentForm() {
                 fileName: uploadProgress.fileName,
               })}
             </span>
-            <span className="muted">{t("scannedFilesHint")}</span>
+            {invoiceOcrEnabled ? <span className="muted">{t("scannedFilesHint")}</span> : null}
           </output>
         ) : null}
         <Button

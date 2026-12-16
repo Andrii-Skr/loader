@@ -323,6 +323,8 @@ export type PreparedInvoiceFile = {
 const invalidPages = () => new PdfExtractionError("pdfReadFailed", "Invalid invoice pages");
 
 async function getRustPages(file: File): Promise<ExtractedPages> {
+  if (file.size > ocrPreviewMaxBytes)
+    throw new PdfExtractionError("pdfReadFailed", "Could not read the invoice file.");
   // Grouping is also used by standalone QA scripts. Only load the server runner for OCR.
   const { RustOcrError, recognizeRustOcr } = await import("./rust-ocr").catch(() => {
     throw new PdfExtractionError("pdfOcrUnavailable", "OCR unavailable.");
@@ -386,8 +388,6 @@ export async function prepareInvoiceFiles(
     return preparePdf(file, new Uint8Array(await file.arrayBuffer()), "text", sourcePages);
   }
   const engine = format === "pdf" ? pdfOcrEngine() : "rust";
-  if (engine === "rust" && file.size > ocrPreviewMaxBytes)
-    throw new PdfExtractionError("pdfReadFailed", "Could not read the invoice file.");
   if (format !== "pdf" && sourcePages && sourcePages.join(",") !== "1") throw invalidPages();
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (format === "pdf") return preparePdf(file, bytes, engine, sourcePages);
