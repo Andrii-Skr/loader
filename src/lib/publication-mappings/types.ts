@@ -127,7 +127,7 @@ export type PublicationIssueMappingRow = {
   savedPublicationMapping: PublicationMappingDto | null;
   draftPublicationSelection: PublicationDraftSelection | null;
   draftIssueSelection: IssueNumberDraftSelection | null;
-  draftExpectedIssue?: ExpectedIssuePreview | null;
+  draftExpectedIssue?: ExpectedIssuePreview | { expectedIssueNumber: string } | null;
   expectedEditionOnly?: boolean;
 };
 
@@ -143,7 +143,10 @@ export type SavePublicationIssueMappingRegistryInput = {
     documentId?: number;
     matchDetails?: DocumentExternalMatchDetailDto[];
     matchedIssue: DocumentIssueMatchDto | null;
-    expectedIssue?: { externalEditionId: number; templateIssueId: number };
+    expectedIssue?:
+      | { externalEditionId: number; templateIssueId: number }
+      | { externalEditionId: number; manualIssueNumber: string }
+      | null;
   }>;
 };
 

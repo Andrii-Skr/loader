@@ -1,39 +1,12 @@
 import { isEarlyIssueNumber, isUndatedEarlyIssueAtYearEnd } from "@/lib/pdf/issue-year";
 import { getInvoiceParserByContour } from "@/lib/pdf/parser";
 import type { ExternalIssuePairRecord } from "@/lib/publication-mappings/external-repository";
+import { extraNumberPattern, parseReceiptIssue } from "@/lib/publication-mappings/receipt-number";
 import type { ExpectedIssueSuggestion } from "@/lib/publication-mappings/types";
 
 const canonicalPattern = /^(\d+)(?:\/(\d+))?-(\d{2})(.*)$/u;
-const receiptPattern = /^(\s*№?\s*)(\d+)(?:\s*\/\s*(\d+))?(\s*[-‐‑–—]\s*)(\d{2})(.*)$/u;
-const slashReceiptPattern = /^(\s*№?\s*)(\d+)(\/+)\s*(\d{2})(.*)$/u;
-const extraNumberPattern = /^\s*(?:\d|[/\-‐‑–—]+\s*\d)/u;
 const minimumReceiptNumberForRollover = 8;
 const normalizeNumber = (value: string) => value.replace(/^0+(?=\d)/u, "");
-
-const parseReceiptIssue = (value: string) => {
-  const dashed = receiptPattern.exec(value);
-  const slash = dashed ? null : slashReceiptPattern.exec(value);
-  const parts = dashed
-    ? {
-        prefix: dashed[1],
-        number: dashed[2],
-        fraction: dashed[3] ?? "",
-        separator: dashed[4],
-        year: dashed[5],
-        suffix: dashed[6],
-      }
-    : slash
-      ? {
-          prefix: slash[1],
-          number: slash[2],
-          fraction: "",
-          separator: slash[3],
-          year: slash[4],
-          suffix: slash[5],
-        }
-      : null;
-  return parts && !extraNumberPattern.test(parts.suffix) ? parts : null;
-};
 
 const parseCanonicalIssue = (value: string) => {
   const match = canonicalPattern.exec(value);

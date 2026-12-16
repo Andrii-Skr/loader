@@ -156,6 +156,7 @@ model SpecialDocument {
   description                 String
   publicationIssueId          Int?                           @map("publication_issue_id")
   publicationIssueConfirmedAt DateTime?                      @map("publication_issue_confirmed_at")
+  autoExpectedIssueDismissed  Boolean                        @default(false) @map("auto_expected_issue_dismissed")
   matchedExternalEditionId    Int?                           @map("matched_external_edition_id")
   matchedExternalIssueId      Int?                           @map("matched_external_issue_id")
   matchedExternalIssueNumber  String?                        @map("matched_external_issue_number")

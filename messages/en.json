@@ -380,7 +380,14 @@
       "expected": "Expected: {number}",
       "received": "Received",
       "numberWithCode": "{number} · code {code}",
-      "templateUnavailable": "No previous issue can be used as a template."
+      "templateUnavailable": "No previous issue can be used as a template.",
+      "numberActions": "Expected number actions",
+      "removeNumber": "Remove number",
+      "enterNumber": "Enter expected number",
+      "numberLabel": "Expected issue number",
+      "numberExample": "02/27",
+      "invalidNumber": "Enter an issue number with a two-digit year, for example 02/27.",
+      "applyNumber": "Apply"
     },
     "issueNumberComboboxPlaceholder": "Select issue",
     "publicationSearchPlaceholder": "Optional free-text search for publications",

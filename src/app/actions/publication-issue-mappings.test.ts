@@ -8,6 +8,7 @@ const specialDocumentFindManyMock = vi.hoisted(() => vi.fn());
 const deleteManyMock = vi.hoisted(() => vi.fn());
 const createManyMock = vi.hoisted(() => vi.fn());
 const updateMock = vi.hoisted(() => vi.fn());
+const updateManyMock = vi.hoisted(() => vi.fn());
 const transactionMock = vi.hoisted(() => vi.fn());
 const applyPublicationMappingReplacementsMock = vi.hoisted(() => vi.fn());
 const preparePublicationMappingReplacementMock = vi.hoisted(() => vi.fn());
@@ -15,6 +16,7 @@ const getExternalIssuePairsByIdsMock = vi.hoisted(() => vi.fn());
 const documentFindUniqueMock = vi.hoisted(() => vi.fn());
 const publicationIssueFindUniqueMock = vi.hoisted(() => vi.fn());
 const getEditionReceiptIssuesMock = vi.hoisted(() => vi.fn());
+const getExternalEditionsByIdsMock = vi.hoisted(() => vi.fn());
 const upsertExpectationMock = vi.hoisted(() => vi.fn());
 const deleteExpectationsMock = vi.hoisted(() => vi.fn());
 const createMatchMock = vi.hoisted(() => vi.fn());
@@ -29,6 +31,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 vi.mock("@/lib/publication-mappings/external-repository", () => ({
   getEditionReceiptIssues: getEditionReceiptIssuesMock,
+  getExternalEditionsByIds: getExternalEditionsByIdsMock,
   getExternalIssuePairsByIds: getExternalIssuePairsByIdsMock,
   searchExternalEditions: vi.fn(),
   searchExternalIssueNumbersByEdition: vi.fn(),
@@ -57,7 +60,11 @@ const mappingTx = {
     createMany: createManyMock,
     create: createMatchMock,
   },
-  specialDocument: { findMany: specialDocumentFindManyMock, update: updateMock },
+  specialDocument: {
+    findMany: specialDocumentFindManyMock,
+    update: updateMock,
+    updateMany: updateManyMock,
+  },
 };
 
 describe("saving a provisional issue", () => {
@@ -113,6 +120,71 @@ describe("saving a provisional issue", () => {
       }),
     );
     expect(createMatchMock).not.toHaveBeenCalled();
+  });
+
+  it("replaces an expectation with the manually entered number and year", async () => {
+    getExternalEditionsByIdsMock.mockResolvedValue([{ id: 1, name: "Edition" }]);
+    getEditionReceiptIssuesMock.mockResolvedValue([receipt(101, "11-26")]);
+    specialDocumentFindManyMock.mockResolvedValue([
+      { ...line, autoExpectedIssueDismissed: true, expectedIssue: { specialDocumentId: 20 } },
+    ]);
+
+    const [issueMatch] = input.issueMatches;
+    await expect(
+      savePublicationIssueMappingRegistry({
+        ...input,
+        issueMatches: [
+          { ...issueMatch, expectedIssue: { externalEditionId: 1, manualIssueNumber: "02/27" } },
+        ],
+      }),
+    ).resolves.toEqual({ errorKey: null });
+
+    expect(upsertExpectationMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: expect.objectContaining({
+          canonicalIssueNumber: "02-27",
+          expectedIssueNumber: "02/27",
+          receiptCandidates: [],
+        }),
+      }),
+    );
+    expect(createMatchMock).not.toHaveBeenCalled();
+  });
+
+  it("dismisses the expectation for only the selected document issue and preserves actual matches", async () => {
+    specialDocumentFindManyMock.mockResolvedValue([
+      { ...line, expectedIssue: { specialDocumentId: 20 } },
+      { ...line, id: 21, _count: { externalMatches: 1 } },
+    ]);
+    const [issueMatch] = input.issueMatches;
+
+    await expect(
+      savePublicationIssueMappingRegistry({
+        ...input,
+        issueMatches: [{ ...issueMatch, expectedIssue: null }],
+      }),
+    ).resolves.toEqual({ errorKey: null });
+
+    expect(specialDocumentFindManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { documentId: 10, publicationIssueId: 4 } }),
+    );
+    expect(updateManyMock).toHaveBeenCalledWith({
+      where: { id: { in: [20] } },
+      data: { autoExpectedIssueDismissed: true },
+    });
+    expect(deleteExpectationsMock).toHaveBeenCalledWith({
+      where: { specialDocumentId: { in: [20] } },
+    });
+    expect(deleteManyMock).not.toHaveBeenCalled();
+    expect(upsertExpectationMock).not.toHaveBeenCalled();
+  });
+
+  it("ignores a stale automatic suggestion on a dismissed document line", async () => {
+    getEditionReceiptIssuesMock.mockResolvedValue([receipt(101, "10-26")]);
+    specialDocumentFindManyMock.mockResolvedValue([{ ...line, autoExpectedIssueDismissed: true }]);
+
+    await expect(savePublicationIssueMappingRegistry(input)).resolves.toEqual({ errorKey: null });
+    expect(upsertExpectationMock).not.toHaveBeenCalled();
   });
 
   it("saves the global suggestion for each eligible row without binding confirmed or pending rows again", async () => {

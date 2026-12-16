@@ -124,6 +124,23 @@ describe("initial issue options at the year boundary", () => {
     expect(result.suggestion).toBeUndefined();
   });
 
+  it("does not regenerate a dismissed provisional number when reopening the document", async () => {
+    prismaMocks.specialDocumentFindMany.mockResolvedValue([
+      {
+        autoExpectedIssueDismissed: true,
+        description: "Edition № 1",
+        document: { documentDate: new Date("2026-12-20"), documentContour: "UA" },
+      },
+    ]);
+    externalRepositoryMocks.searchExternalIssueNumbersByEdition.mockResolvedValue([
+      { id: 9, number: "01-26" },
+    ]);
+
+    const result = await getInitialIssueNumberOptions(input);
+    expect(result.candidates[0]?.isExactMatch).toBe(false);
+    expect(result.suggestion).toBeUndefined();
+  });
+
   it.each([
     { printed: "1", number: "01", date: "2026-11-30" },
     { printed: "2", number: "02", date: "2026-12-01" },

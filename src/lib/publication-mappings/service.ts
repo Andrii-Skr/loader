@@ -329,29 +329,33 @@ export const getInitialIssueNumberOptions = async ({
   if (!issue) return { candidates: [] };
 
   const canonicalNumber = issue.issueNumber.canonicalValue;
-  const history =
+  const [lines, history] = await Promise.all([
+    documentId
+      ? prisma.specialDocument.findMany({
+          where: { publicationIssueId, documentId },
+          select: {
+            autoExpectedIssueDismissed: true,
+            description: true,
+            document: { select: { documentDate: true, documentContour: true } },
+          },
+        })
+      : [],
     documentId && isEarlyIssueOfYear(canonicalNumber)
-      ? await getReceiptHistory(externalEditionId)
-      : undefined;
+      ? getReceiptHistory(externalEditionId)
+      : undefined,
+  ]);
   const rolloverTemplate = history && getIssueYearRolloverTemplate(canonicalNumber, history);
-  let targetIssueNumber = canonicalNumber;
-  if (documentId && rolloverTemplate) {
-    const lines = await prisma.specialDocument.findMany({
-      where: { publicationIssueId, documentId },
-      select: {
-        description: true,
-        document: { select: { documentDate: true, documentContour: true } },
-      },
-    });
-    targetIssueNumber = resolveReceiptIssueNumber(
-      canonicalNumber,
-      lines,
-      rolloverTemplate.externalIssueNumber,
-    );
-  }
+  const targetIssueNumber = rolloverTemplate
+    ? resolveReceiptIssueNumber(canonicalNumber, lines, rolloverTemplate.externalIssueNumber)
+    : canonicalNumber;
 
   const candidates = await searchIssueNumberByTarget({ externalEditionId, targetIssueNumber });
-  if (candidates.some((candidate) => candidate.isExactMatch)) return { candidates };
+  if (
+    candidates.some((candidate) => candidate.isExactMatch) ||
+    lines.some((line) => line.autoExpectedIssueDismissed)
+  ) {
+    return { candidates };
+  }
 
   const template = targetIssueNumber === canonicalNumber ? undefined : rolloverTemplate;
   return {

@@ -54,6 +54,7 @@ import type {
 import { cn } from "@/lib/utils";
 
 import { DocumentLineAllocationsClient } from "./DocumentLineAllocationsClient";
+import { ExpectedIssueNumberEditor } from "./ExpectedIssueNumberEditor";
 
 const mobileMappingRow =
   "max-lg:grid max-lg:grid-cols-[minmax(0,1fr)_auto_auto] max-lg:items-center max-lg:gap-3 max-lg:p-3";
@@ -74,6 +75,7 @@ export type PublicationIssueMappingEditorHandle = {
       externalIssueNumber: string;
     } | null;
     expectedIssue?: SavePublicationIssueMappingRegistryInput["issueMatches"][number]["expectedIssue"];
+    expectedIssueDocumentId?: number;
     publicationSelectionIds: number[];
   } | null;
 };
@@ -249,6 +251,7 @@ export const PublicationIssueMappingEditor = forwardRef<
   const t = useTranslations("PublicationMappings");
   const [serverMessage, setServerMessage] = useState<string | null>(null);
   const [isAllocationExpanded, setIsAllocationExpanded] = useState(false);
+  const [dismissExpectedIssue, setDismissExpectedIssue] = useState(false);
   const draftRowCounterRef = useRef(0);
   const issueSelectionRevision = useRef(0);
   const [issueNumberCandidatesByEditionId, setIssueNumberCandidatesByEditionId] = useState<
@@ -271,6 +274,7 @@ export const PublicationIssueMappingEditor = forwardRef<
     setIssueNumberCandidatesByEditionId(editorData.initialIssueNumberCandidatesByEditionId);
     setIssueSuggestionsByEditionId(editorData.initialIssueSuggestionsByEditionId ?? {});
     setRows(buildEditorRows(editorData, selectedItem));
+    setDismissExpectedIssue(false);
     setServerMessage(null);
     setIsAllocationExpanded(false);
   }, [editorData, selectedItem]);
@@ -389,6 +393,27 @@ export const PublicationIssueMappingEditor = forwardRef<
 
         const expectedRow = rows.find((row) => row.draftExpectedIssue);
         const expectedEditionId = expectedRow ? getRowExternalEditionId(expectedRow) : null;
+        const draftExpectedIssue = expectedRow?.draftExpectedIssue;
+        const canSaveExpectedIssue = allowExpectedIssue && !selectedIssueRow;
+        let expectedIssue: SavePublicationIssueMappingRegistryInput["issueMatches"][number]["expectedIssue"];
+        let expectedIssueDocumentId: number | undefined;
+        if (canSaveExpectedIssue && expectedEditionId !== null && draftExpectedIssue) {
+          if ("templateIssueId" in draftExpectedIssue) {
+            expectedIssue = {
+              externalEditionId: expectedEditionId,
+              templateIssueId: draftExpectedIssue.templateIssueId,
+            };
+          } else {
+            expectedIssue = {
+              externalEditionId: expectedEditionId,
+              manualIssueNumber: draftExpectedIssue.expectedIssueNumber,
+            };
+            expectedIssueDocumentId = documentId;
+          }
+        } else if (canSaveExpectedIssue && dismissExpectedIssue) {
+          expectedIssue = null;
+          expectedIssueDocumentId = documentId;
+        }
 
         return {
           publicationIssueId: selectedItem.publicationIssueId,
@@ -405,22 +430,15 @@ export const PublicationIssueMappingEditor = forwardRef<
                   externalIssueNumber: selectedIssueRow.draftIssueSelection.externalIssueNumber,
                 }
               : null,
-          expectedIssue:
-            allowExpectedIssue &&
-            !selectedIssueRow &&
-            expectedEditionId !== null &&
-            expectedRow?.draftExpectedIssue
-              ? {
-                  externalEditionId: expectedEditionId,
-                  templateIssueId: expectedRow.draftExpectedIssue.templateIssueId,
-                }
-              : undefined,
+          expectedIssue,
+          expectedIssueDocumentId,
           publicationSelectionIds,
         };
       },
     }),
     [
       allowExpectedIssue,
+      dismissExpectedIssue,
       documentId,
       isAllocationExpanded,
       rows,
@@ -498,7 +516,7 @@ export const PublicationIssueMappingEditor = forwardRef<
           if (!allowExpectedIssue || issueSelectionRevision.current !== revision) return;
           const candidate = pickInitialIssueCandidate(candidates);
           const preview =
-            allowExpectedIssue && !candidate && suggestion?.kind === "expected"
+            !dismissExpectedIssue && !candidate && suggestion?.kind === "expected"
               ? suggestion.preview
               : null;
           if (!candidate && !preview) return;
@@ -547,6 +565,23 @@ export const PublicationIssueMappingEditor = forwardRef<
     );
   };
 
+  const hasActualIssueSelection = rows.some((row) => row.draftIssueSelection);
+  const hasManualExpectedIssue = rows.some(
+    (row) => row.draftExpectedIssue && !("templateIssueId" in row.draftExpectedIssue),
+  );
+
+  const setExpectedIssueNumber = (rowId: string, number: string | null) => {
+    issueSelectionRevision.current += 1;
+    setDismissExpectedIssue(number === null);
+    setRows((currentRows) =>
+      currentRows.map((row) => ({
+        ...row,
+        draftIssueSelection: null,
+        draftExpectedIssue: row.rowId === rowId && number ? { expectedIssueNumber: number } : null,
+      })),
+    );
+  };
+
   const renderIssueNumberCell = (row: PublicationIssueMappingRow) => {
     const externalEditionId = getRowExternalEditionId(row);
     const candidates =
@@ -554,9 +589,13 @@ export const PublicationIssueMappingEditor = forwardRef<
     const suggestion =
       externalEditionId === null ? undefined : issueSuggestionsByEditionId[externalEditionId];
     const savedExpectedIssue =
+      !dismissExpectedIssue &&
+      !hasManualExpectedIssue &&
       selectedItem.expectedIssue?.externalEditionId === externalEditionId
         ? selectedItem.expectedIssue
         : undefined;
+    const expectedIssueNumber =
+      row.draftExpectedIssue?.expectedIssueNumber ?? savedExpectedIssue?.expectedIssueNumber;
     const receiptStatus = row.draftExpectedIssue
       ? { label: t("receipt.preview"), icon: <PencilLine className="size-3.5" /> }
       : savedExpectedIssue &&
@@ -580,57 +619,65 @@ export const PublicationIssueMappingEditor = forwardRef<
 
     return (
       <div className="grid min-w-0 gap-1.5">
-        <Combobox
-          contentClassName="w-[min(30rem,max(18rem,var(--radix-popover-trigger-width)))] max-w-[var(--radix-popover-content-available-width)] lg:w-[min(30rem,max(26rem,var(--radix-popover-trigger-width)))]"
-          disabled={externalEditionId === null || Boolean(savedExpectedIssue?.reviewDocumentId)}
-          excludedValues={getExcludedIssueNumberIds(row.rowId)}
-          initialOptions={issueNumberOptions}
-          messages={{
-            clear: t("clearSelection"),
-            empty: t("emptyIssueNumberCandidates"),
-            searching: t("searchPending"),
-            searchPlaceholder: t("issueNumberSearchPlaceholder"),
-          }}
-          normalizedClientFilter
-          onSearch={async (query) => {
-            if (externalEditionId === null) {
-              return [];
+        <div className="flex min-w-0 items-center gap-1">
+          <Combobox
+            contentClassName="w-[min(30rem,max(18rem,var(--radix-popover-trigger-width)))] max-w-[var(--radix-popover-content-available-width)] lg:w-[min(30rem,max(26rem,var(--radix-popover-trigger-width)))]"
+            disabled={externalEditionId === null || Boolean(savedExpectedIssue?.reviewDocumentId)}
+            excludedValues={getExcludedIssueNumberIds(row.rowId)}
+            initialOptions={issueNumberOptions}
+            messages={{
+              clear: t("clearSelection"),
+              empty: t("emptyIssueNumberCandidates"),
+              searching: t("searchPending"),
+              searchPlaceholder: t("issueNumberSearchPlaceholder"),
+            }}
+            normalizedClientFilter
+            onSearch={async (query) => {
+              if (externalEditionId === null) {
+                return [];
+              }
+
+              const { candidates } = await loadIssueNumberOptions({
+                externalEditionId,
+                query,
+              });
+
+              return candidates.map(toIssueNumberOption);
+            }}
+            onSelect={(option) =>
+              selectActualIssue(
+                row.rowId,
+                option
+                  ? {
+                      externalIssueId: option.value,
+                      externalIssueNumber: option.label,
+                    }
+                  : null,
+              )
             }
-
-            const { candidates } = await loadIssueNumberOptions({
-              externalEditionId,
-              query,
-            });
-
-            return candidates.map(toIssueNumberOption);
-          }}
-          onSelect={(option) =>
-            selectActualIssue(
-              row.rowId,
-              option
+            placeholder={expectedIssueNumber ?? t("issueNumberComboboxPlaceholder")}
+            selectedOption={
+              row.draftIssueSelection
                 ? {
-                    externalIssueId: option.value,
-                    externalIssueNumber: option.label,
+                    value: row.draftIssueSelection.externalIssueId,
+                    label: row.draftIssueSelection.externalIssueNumber,
                   }
-                : null,
-            )
-          }
-          placeholder={
-            row.draftExpectedIssue?.expectedIssueNumber ??
-            savedExpectedIssue?.expectedIssueNumber ??
-            t("issueNumberComboboxPlaceholder")
-          }
-          selectedOption={
-            row.draftIssueSelection
-              ? {
-                  value: row.draftIssueSelection.externalIssueId,
-                  label: row.draftIssueSelection.externalIssueNumber,
-                }
-              : null
-          }
-          status={receiptStatus}
-          widthClassName="min-w-0 lg:min-w-[12rem]"
-        />
+                : null
+            }
+            status={receiptStatus}
+            widthClassName="min-w-0 flex-1"
+          />
+          {allowExpectedIssue &&
+          externalEditionId !== null &&
+          (!selectedItem.hasConfirmedDocumentMatch || selectedItem.expectedIssue) &&
+          !hasActualIssueSelection &&
+          !selectedItem.expectedIssue?.reviewDocumentId ? (
+            <ExpectedIssueNumberEditor
+              number={expectedIssueNumber}
+              onChange={(number) => setExpectedIssueNumber(row.rowId, number)}
+            />
+          ) : null}
+        </div>
         {savedExpectedIssue?.receiptCandidates.length ? (
           <div className="grid min-w-0 gap-1.5 text-sm [overflow-wrap:anywhere]">
             <Badge className="w-fit">{t("receipt.review")}</Badge>
@@ -666,25 +713,28 @@ export const PublicationIssueMappingEditor = forwardRef<
                 </Button>
               );
             })}
-            {savedExpectedIssue.reviewDocumentId ? (
-              <Link
-                className="w-fit underline underline-offset-4 max-lg:flex max-lg:min-h-11 max-lg:items-center"
-                href={{
-                  pathname: "/dashboard/publication-issue-mappings",
-                  query: {
-                    filter: "document-unmatched",
-                    documentId: savedExpectedIssue.reviewDocumentId,
-                  },
-                  hash: `publication-issue-${selectedItem.publicationIssueId}`,
-                }}
-                locale={locale}
-              >
-                {t("receipt.openDocument")}
-              </Link>
-            ) : null}
           </div>
         ) : null}
-        {!row.draftIssueSelection && !savedExpectedIssue && suggestion?.kind === "unavailable" ? (
+        {savedExpectedIssue?.reviewDocumentId ? (
+          <Link
+            className="w-fit underline underline-offset-4 max-lg:flex max-lg:min-h-11 max-lg:items-center"
+            href={{
+              pathname: "/dashboard/publication-issue-mappings",
+              query: {
+                filter: "document-unmatched",
+                documentId: savedExpectedIssue.reviewDocumentId,
+              },
+              hash: `publication-issue-${selectedItem.publicationIssueId}`,
+            }}
+            locale={locale}
+          >
+            {t("receipt.openDocument")}
+          </Link>
+        ) : null}
+        {!row.draftIssueSelection &&
+        !expectedIssueNumber &&
+        !dismissExpectedIssue &&
+        suggestion?.kind === "unavailable" ? (
           <p className="muted text-sm">{t("receipt.templateUnavailable")}</p>
         ) : null}
       </div>
@@ -812,7 +862,7 @@ export const PublicationIssueMappingEditor = forwardRef<
                     </Tooltip>
                   </TooltipProvider>
                 </div>
-              ) : row.kind === "draft" ? (
+              ) : row.kind === "draft" && !row.expectedEditionOnly ? (
                 <div className="flex justify-center">
                   <TooltipProvider>
                     <Tooltip>

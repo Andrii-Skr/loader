@@ -380,7 +380,14 @@
       "expected": "Ожидали: {number}",
       "received": "Пришло",
       "numberWithCode": "{number} · код {code}",
-      "templateUnavailable": "Нет подходящего предыдущего выпуска для шаблона."
+      "templateUnavailable": "Нет подходящего предыдущего выпуска для шаблона.",
+      "numberActions": "Действия с ожидаемым номером",
+      "removeNumber": "Убрать номер",
+      "enterNumber": "Ввести ожидаемый номер",
+      "numberLabel": "Ожидаемый номер выпуска",
+      "numberExample": "02/27",
+      "invalidNumber": "Укажите номер выпуска и год двумя цифрами, например 02/27.",
+      "applyNumber": "Применить"
     },
     "issueNumberComboboxPlaceholder": "Выберите номер",
     "publicationSearchPlaceholder": "Необязательный текст для поиска изданий",

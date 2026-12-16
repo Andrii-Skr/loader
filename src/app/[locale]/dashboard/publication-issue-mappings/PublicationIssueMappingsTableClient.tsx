@@ -103,7 +103,7 @@ export function PublicationIssueMappingsTableClient({
           publicationSelections.set(selectionState.publicationId, publicationSelectionSet);
           issueMatches.push({
             publicationIssueId: selectionState.publicationIssueId,
-            documentId,
+            documentId: documentId ?? selectionState.expectedIssueDocumentId,
             matchedIssue: selectionState.matchedIssue,
             expectedIssue: selectionState.expectedIssue,
           });

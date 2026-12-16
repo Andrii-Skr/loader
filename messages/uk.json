@@ -380,7 +380,14 @@
       "expected": "Очікували: {number}",
       "received": "Надійшло",
       "numberWithCode": "{number} · код {code}",
-      "templateUnavailable": "Немає попереднього випуску, який можна використати як шаблон."
+      "templateUnavailable": "Немає попереднього випуску, який можна використати як шаблон.",
+      "numberActions": "Дії з очікуваним номером",
+      "removeNumber": "Прибрати номер",
+      "enterNumber": "Ввести очікуваний номер",
+      "numberLabel": "Очікуваний номер випуску",
+      "numberExample": "02/27",
+      "invalidNumber": "Вкажіть номер випуску та рік двома цифрами, наприклад 02/27.",
+      "applyNumber": "Застосувати"
     },
     "issueNumberComboboxPlaceholder": "Виберіть номер",
     "publicationSearchPlaceholder": "Необов'язковий текст для пошуку видань",
