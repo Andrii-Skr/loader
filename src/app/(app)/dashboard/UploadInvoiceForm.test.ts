@@ -110,7 +110,7 @@ it("clears both the file state and RHF when an unsupported replacement is select
   expect(state.upload).not.toHaveBeenCalled();
 });
 
-it.each(["Скан.PDF", "Скан.PNG", "Скан.JPG", "Скан.JPEG", "Счёт.XLS"])(
+it.each(["Счёт.PDF", "Счёт.XLS"])(
   "accepts %s when the operating system provides no MIME type",
   (name) => {
     const tree = UploadDocumentForm();
@@ -125,6 +125,17 @@ it.each(["Скан.PDF", "Скан.PNG", "Скан.JPG", "Скан.JPEG", "Сч�
     expect(state.setValue).toHaveBeenCalledWith("document", [file], { shouldValidate: true });
   },
 );
+
+it.each(["Скан.PNG", "Скан.JPG", "Скан.JPEG"])("asks for a supported document for %s", (name) => {
+  const tree = UploadDocumentForm();
+  const field = tree.props.children[0].props.children[0];
+  const dropzone = field.props.render().props.children[1].props.children;
+  const extension = name.slice(name.lastIndexOf(".")).toLowerCase();
+  expect(dropzone.props.accept.split(",")).not.toContain(extension);
+  dropzone.props.onFileSelect([new File(["scan"], name)]);
+  expect(state.setResult).toHaveBeenCalledWith({ error: "messages.missingPdf", success: null });
+  expect(state.upload).not.toHaveBeenCalled();
+});
 
 it("reports only successful uploads sent to manual review", async () => {
   state.files = [new File(["pdf"], "batch.pdf")];
@@ -188,7 +199,7 @@ const pendingParty = (file: File, page: number) => ({
   choices: {},
 });
 
-it("retries only pending invoices from the same file and refreshes unresolved choices in order", async () => {
+it("retries pending pages in the confirmation request and rechecks other files separately", async () => {
   const file = new File(["first"], "batch.pdf");
   const sameName = new File(["second"], "batch.pdf");
   const anchor = pendingParty(file, 1);
@@ -230,6 +241,14 @@ it("retries only pending invoices from the same file and refreshes unresolved ch
       },
     ],
   });
+  state.upload.mockResolvedValueOnce({
+    errorKey: null,
+    successCount: 1,
+    failedCount: 0,
+    duplicateCount: 0,
+    replacementCount: 0,
+    results: [{ fileName: differentFile.fileName, sourcePages: [2], errorKey: null }],
+  });
 
   const dialog = UploadDocumentForm().props.children[1];
   expect(dialog.props.retryRelated).toBe(true);
@@ -240,14 +259,43 @@ it("retries only pending invoices from the same file and refreshes unresolved ch
   expect(payload.get("sourcePages")).toBe("[1]");
   expect(payload.get("retrySourcePages")).toBe("[[2],[3]]");
   expect(payload.get("partyChoices")).toBe('{"supplier":{"mode":"existing","id":8}}');
+  const other = state.upload.mock.calls[1]?.[0] as FormData;
+  expect(other.get("document")).toBe(sameName);
+  expect(other.get("sourcePages")).toBe("[2]");
+  expect(other.has("partyChoices")).toBe(false);
+  expect(state.upload).toHaveBeenCalledTimes(2);
   expect(state.setResult).toHaveBeenLastCalledWith({
     error: null,
     success: "messages.batchSummary messages.reviewSummary:1",
   });
   expect(state.setVersions.mock.calls[0]?.[0]([])).toEqual([firstVersion, secondVersion]);
-  const updated = state.setParties.mock.calls[0]?.[0](state.parties);
-  expect(updated).toEqual([differentFile, { ...stillPending, selection, choices: {} }]);
-  expect(updated[0]).toBe(differentFile);
+  expect(state.setParties).toHaveBeenLastCalledWith([{ ...stillPending, selection, choices: {} }]);
+});
+
+it("uploads the remaining files after creating their shared supplier once", async () => {
+  const files = ["one.pdf", "two.pdf", "three.pdf", "four.pdf"].map(
+    (fileName) => new File([fileName], fileName),
+  );
+  state.parties = files.map((file) => ({ ...pendingParty(file, 1), sourcePages: undefined }));
+  state.upload.mockImplementation(async (data: FormData) => ({
+    errorKey: null,
+    successCount: 1,
+    failedCount: 0,
+    duplicateCount: 0,
+    replacementCount: 0,
+    results: [{ fileName: (data.get("document") as File).name, errorKey: null }],
+  }));
+
+  UploadDocumentForm().props.children[1].props.onConfirm({
+    supplier: { mode: "create", name: "Example publisher" },
+  });
+  await state.pending;
+
+  const requests = state.upload.mock.calls.map(([data]) => data as FormData);
+  expect(requests.map((data) => data.get("document"))).toEqual(files);
+  expect(requests.filter((data) => data.has("partyChoices"))).toEqual(requests.slice(0, 1));
+  expect(state.setParties).toHaveBeenLastCalledWith([]);
+  expect(state.refresh).toHaveBeenCalledTimes(1);
 });
 
 it("updates the current question without changing pending siblings when confirmation is incomplete", async () => {

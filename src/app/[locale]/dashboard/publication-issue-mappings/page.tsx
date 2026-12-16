@@ -14,6 +14,7 @@ import {
   getPublicationIssueRegistry,
 } from "@/lib/publication-mappings/queries";
 import {
+  getInitialIssueNumberOptions,
   searchIssueNumberCandidates,
   searchPublicationCandidates,
 } from "@/lib/publication-mappings/service";
@@ -75,19 +76,30 @@ export default async function PublicationIssueMappingsPage({
         publicationIssueId: item.publicationIssueId,
       });
       const autoSelectedPublicationCandidate =
+        item.expectedIssue ??
         publicationCandidates.find(
           (candidate) =>
             candidate.externalEditionId === item.savedDocumentIssueMatch?.externalEditionId,
         ) ??
         item.publicationMappings[0] ??
         pickInitialPublicationCandidate(publicationCandidates);
-      const initialIssueNumberCandidates =
-        mappingDocumentId && autoSelectedPublicationCandidate
-          ? await searchIssueNumberCandidates({
+      const canSuggest =
+        !item.expectedIssue && (documentId ? !item.hasConfirmedDocumentMatch : !item.fullyMatched);
+      const optionsInput = {
+        publicationIssueId: item.publicationIssueId,
+        externalEditionId: autoSelectedPublicationCandidate?.externalEditionId,
+      };
+      const { candidates, suggestion } =
+        mappingDocumentId && autoSelectedPublicationCandidate && canSuggest
+          ? await getInitialIssueNumberOptions({
               publicationIssueId: item.publicationIssueId,
               externalEditionId: autoSelectedPublicationCandidate.externalEditionId,
+              documentId: mappingDocumentId,
             })
-          : [];
+          : {
+              candidates: mappingDocumentId ? await searchIssueNumberCandidates(optionsInput) : [],
+              suggestion: undefined,
+            };
 
       return {
         item,
@@ -97,46 +109,50 @@ export default async function PublicationIssueMappingsPage({
             autoSelectedPublicationCandidate?.externalEditionId ?? null,
           initialIssueNumberCandidatesByEditionId: autoSelectedPublicationCandidate
             ? {
-                [autoSelectedPublicationCandidate.externalEditionId]: initialIssueNumberCandidates,
+                [autoSelectedPublicationCandidate.externalEditionId]: candidates,
               }
             : {},
+          initialIssueSuggestionsByEditionId:
+            autoSelectedPublicationCandidate && suggestion
+              ? { [autoSelectedPublicationCandidate.externalEditionId]: suggestion }
+              : undefined,
         },
       };
     }),
   );
 
   return (
-    <div style={{ display: "grid", gap: 24 }}>
-      <Card className="grid gap-4 rounded-[34px] p-6">
-        <div
-          style={{ display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}
-        >
-          <div>
+    <div className="grid min-w-0 gap-4 sm:gap-6">
+      <Card className="grid min-w-0 gap-4 rounded-[24px] p-4 sm:rounded-[34px] sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
             <Badge>{t("eyebrow")}</Badge>
-            <h1
-              style={{ margin: "10px 0 0", fontFamily: "var(--font-display)", fontSize: "2.3rem" }}
-            >
+            <h1 className="mt-2.5 font-[family-name:var(--font-display)] text-[clamp(1.5rem,6vw,2.3rem)] leading-tight [overflow-wrap:anywhere]">
               {t("title")}
             </h1>
-            <p className="muted" style={{ margin: "10px 0 0" }}>
-              {t("description")}
-            </p>
+            <p className="muted mt-2.5 max-sm:text-sm">{t("description")}</p>
           </div>
-          <Button asChild variant="outline">
+          <Button
+            asChild
+            variant="outline"
+            className="max-sm:h-auto max-sm:min-h-10 max-sm:whitespace-normal"
+          >
             <Link href="/dashboard" locale={locale}>
               {common("backToCabinet")}
             </Link>
           </Button>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex min-w-0 flex-wrap gap-2">
           {filterValues.map((filterValue) => (
             <Button
               key={filterValue}
               asChild
+              className="max-w-full max-sm:h-auto max-sm:min-h-10 max-sm:whitespace-normal max-sm:text-left"
               variant={filterValue === filter ? "default" : "outline"}
             >
               <Link
+                aria-current={filterValue === filter ? "page" : undefined}
                 href={{
                   pathname: "/dashboard/publication-issue-mappings",
                   query: documentId
@@ -157,18 +173,14 @@ export default async function PublicationIssueMappingsPage({
         </div>
       </Card>
 
-      <Card className="grid gap-4 rounded-[34px] p-6">
-        <div
-          style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}
-        >
-          <strong>{t("registryTitle")}</strong>
+      <Card className="grid min-w-0 gap-4 rounded-[24px] p-3 sm:rounded-[34px] sm:p-6">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <strong className="min-w-0 [overflow-wrap:anywhere]">{t("registryTitle")}</strong>
           <Badge>{common("records", { count: registry.length })}</Badge>
         </div>
 
         {registry.length === 0 && documentLines.length === 0 ? (
-          <p className="muted" style={{ margin: 0 }}>
-            {t("emptyRegistry")}
-          </p>
+          <p className="muted">{t("emptyRegistry")}</p>
         ) : (
           <PublicationIssueMappingsTableClient
             allocationSaveLabel={t("saveAllocations")}

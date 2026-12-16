@@ -1,10 +1,12 @@
 import type {
   DocumentIssueMatchDto,
+  ExpectedIssueSuggestion,
   IssueNumberCandidateDto,
   IssueNumberDraftSelection,
   PublicationCandidateDto,
   PublicationIssueMappingRow,
   PublicationMappingDto,
+  SavedExpectedIssue,
 } from "@/lib/publication-mappings/types";
 
 type BuildSavedRowsInput = {
@@ -55,36 +57,41 @@ export const createDraftMappingRow = ({
 });
 
 export const pickInitialPublicationCandidate = (candidates: PublicationCandidateDto[]) => {
-  const exactCandidate = candidates.find((candidate) => candidate.isExactMatch);
-
-  if (exactCandidate) {
-    return exactCandidate;
-  }
-
-  if (candidates.length === 1) {
-    return candidates[0];
-  }
-
-  const [firstCandidate, secondCandidate] = candidates;
-
-  if (!firstCandidate) {
-    return null;
-  }
-
-  if ((firstCandidate.score ?? 0) >= 0.92 && (secondCandidate?.score ?? 0) < firstCandidate.score) {
-    return firstCandidate;
-  }
-
-  return null;
+  const exact = candidates.filter((candidate) => candidate.isExactMatch);
+  return exact.length === 1 ? exact[0] : null;
 };
 
-export const pickInitialIssueCandidate = (candidates: IssueNumberCandidateDto[]) =>
-  candidates.find((candidate) => candidate.isExactMatch) ?? null;
+export const pickInitialIssueCandidate = (candidates: IssueNumberCandidateDto[]) => {
+  const exact = candidates.filter((candidate) => candidate.isExactMatch);
+  return exact.length === 1 ? exact[0] : null;
+};
 
 export const getRowExternalEditionId = (row: PublicationIssueMappingRow) =>
   row.savedPublicationMapping?.externalEditionId ??
   row.draftPublicationSelection?.externalEditionId ??
   null;
+
+export const applyInitialIssueSuggestions = (
+  rows: PublicationIssueMappingRow[],
+  suggestions: Record<number, ExpectedIssueSuggestion> | undefined,
+  expected: SavedExpectedIssue | undefined,
+) =>
+  rows.map((row) => {
+    const editionId = getRowExternalEditionId(row);
+    if (expected)
+      return {
+        ...row,
+        draftIssueSelection: null,
+        draftExpectedIssue: null,
+        expectedEditionOnly:
+          !row.savedPublicationMapping && editionId === expected.externalEditionId,
+      };
+
+    const suggestion = editionId === null ? undefined : suggestions?.[editionId];
+    return suggestion?.kind === "expected" && !row.draftIssueSelection
+      ? { ...row, draftExpectedIssue: suggestion.preview }
+      : row;
+  });
 
 export const syncIssueSelectionWithCandidates = ({
   candidates,
@@ -113,6 +120,8 @@ export const collectSelectionIdsFromRows = (rows: PublicationIssueMappingRow[]) 
   publicationSelectionIds: Array.from(
     new Set(
       rows.flatMap((row) => {
+        if (row.expectedEditionOnly && !row.draftIssueSelection) return [];
+
         const savedId = row.savedPublicationMapping?.externalEditionId;
         const draftId = row.draftPublicationSelection?.externalEditionId;
 

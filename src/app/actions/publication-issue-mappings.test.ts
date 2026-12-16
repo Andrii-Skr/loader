@@ -13,6 +13,11 @@ const applyPublicationMappingReplacementsMock = vi.hoisted(() => vi.fn());
 const preparePublicationMappingReplacementMock = vi.hoisted(() => vi.fn());
 const getExternalIssuePairsByIdsMock = vi.hoisted(() => vi.fn());
 const documentFindUniqueMock = vi.hoisted(() => vi.fn());
+const publicationIssueFindUniqueMock = vi.hoisted(() => vi.fn());
+const getEditionReceiptIssuesMock = vi.hoisted(() => vi.fn());
+const upsertExpectationMock = vi.hoisted(() => vi.fn());
+const deleteExpectationsMock = vi.hoisted(() => vi.fn());
+const createMatchMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/auth", () => ({ auth: authMock }));
 vi.mock("next/cache", () => ({ revalidatePath: revalidatePathMock }));
@@ -23,6 +28,7 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 vi.mock("@/lib/publication-mappings/external-repository", () => ({
+  getEditionReceiptIssues: getEditionReceiptIssuesMock,
   getExternalIssuePairsByIds: getExternalIssuePairsByIdsMock,
   searchExternalEditions: vi.fn(),
   searchExternalIssueNumbersByEdition: vi.fn(),
@@ -44,9 +50,217 @@ import {
 
 const mappingTx = {
   document: { findUnique: documentFindUniqueMock },
-  specialDocumentExternalMatch: { deleteMany: deleteManyMock, createMany: createManyMock },
+  publicationIssue: { findUnique: publicationIssueFindUniqueMock },
+  expectedPublicationIssue: { upsert: upsertExpectationMock, deleteMany: deleteExpectationsMock },
+  specialDocumentExternalMatch: {
+    deleteMany: deleteManyMock,
+    createMany: createManyMock,
+    create: createMatchMock,
+  },
   specialDocument: { findMany: specialDocumentFindManyMock, update: updateMock },
 };
+
+describe("saving a provisional issue", () => {
+  const input = {
+    locale: "ru",
+    documentId: 10,
+    publicationSelections: [],
+    issueMatches: [
+      {
+        publicationIssueId: 4,
+        matchedIssue: null,
+        expectedIssue: { externalEditionId: 1, templateIssueId: 101 },
+      },
+    ],
+  };
+  const receipt = (externalIssueId: number, externalIssueNumber: string) => ({
+    externalEditionId: 1,
+    externalEditionName: "Edition",
+    externalIssueId,
+    externalIssueNumber,
+  });
+  const line = {
+    id: 20,
+    quantity: new Prisma.Decimal("4"),
+    unitPrice: new Prisma.Decimal("5"),
+    lineBaseAmount: new Prisma.Decimal("20"),
+    lineVatAmount: new Prisma.Decimal("4"),
+    lineTotalAmount: new Prisma.Decimal("24"),
+    document: { currency: "UAH" },
+    _count: { externalMatches: 0 },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    authMock.mockResolvedValue({ user: { role: "OPERATOR" } });
+    transactionMock.mockImplementation(async (callback) => callback(mappingTx));
+    documentFindUniqueMock.mockResolvedValue({ ocrDraft: null });
+    publicationIssueFindUniqueMock.mockResolvedValue({ issueNumber: { canonicalValue: "11-26" } });
+    specialDocumentFindManyMock.mockResolvedValue([line]);
+    getExternalIssuePairsByIdsMock.mockResolvedValue([]);
+  });
+
+  it("saves the proposed number using the original template without confirming the line", async () => {
+    getEditionReceiptIssuesMock.mockResolvedValue([receipt(101, "10-26 (special)")]);
+    await expect(savePublicationIssueMappingRegistry(input)).resolves.toEqual({ errorKey: null });
+    expect(upsertExpectationMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          specialDocumentId: 20,
+          expectedIssueNumber: "11-26 (special)",
+          receiptCandidates: [],
+        }),
+      }),
+    );
+    expect(createMatchMock).not.toHaveBeenCalled();
+  });
+
+  it("saves the global suggestion for each eligible row without binding confirmed or pending rows again", async () => {
+    getEditionReceiptIssuesMock.mockResolvedValue([receipt(101, "10-26 (special)")]);
+    specialDocumentFindManyMock.mockResolvedValue([
+      line,
+      { ...line, id: 21 },
+      { ...line, id: 22, _count: { externalMatches: 1 } },
+    ]);
+
+    await expect(
+      savePublicationIssueMappingRegistry({ ...input, documentId: undefined }),
+    ).resolves.toEqual({ errorKey: null });
+    expect(specialDocumentFindManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          publicationIssueId: 4,
+          expectedIssue: { is: null },
+          document: {
+            isCurrent: true,
+            reviewRequired: false,
+            extractionStatus: "PROCESSED",
+            ocrDraft: { equals: Prisma.DbNull },
+          },
+        },
+      }),
+    );
+    expect(
+      upsertExpectationMock.mock.calls.map(([entry]) => entry.where.specialDocumentId),
+    ).toEqual([20, 21]);
+    expect(createMatchMock).not.toHaveBeenCalled();
+  });
+
+  it("treats a stale global suggestion as saved when every eligible row was already handled", async () => {
+    getEditionReceiptIssuesMock.mockResolvedValue([receipt(101, "10-26 (special)")]);
+    specialDocumentFindManyMock.mockResolvedValue([]);
+    await expect(
+      savePublicationIssueMappingRegistry({ ...input, documentId: undefined }),
+    ).resolves.toEqual({ errorKey: null });
+    expect(upsertExpectationMock).not.toHaveBeenCalled();
+  });
+
+  it("confirms a matching receipt that arrived while the form was open", async () => {
+    getEditionReceiptIssuesMock.mockResolvedValue([
+      receipt(102, "11-26 (special)"),
+      receipt(101, "10-26 (special)"),
+    ]);
+    await expect(savePublicationIssueMappingRegistry(input)).resolves.toEqual({ errorKey: null });
+    expect(createMatchMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          externalIssueId: 102,
+          quantity: line.quantity,
+          lineTotalAmount: line.lineTotalAmount,
+        }),
+      }),
+    );
+    expect(deleteExpectationsMock).toHaveBeenCalledWith({ where: { specialDocumentId: 20 } });
+  });
+
+  it.each([
+    { printed: "1", number: "01", date: "2026-11-30" },
+    { printed: "2", number: "02", date: "2026-12-01" },
+  ])(
+    "saves the inferred year per invoice for issue $printed on $date",
+    async ({ printed, number, date }) => {
+      const document = {
+        ...line.document,
+        documentDate: new Date(date),
+        documentContour: "UA",
+      };
+      publicationIssueFindUniqueMock.mockResolvedValue({
+        issueNumber: { canonicalValue: `${number}-26` },
+      });
+      specialDocumentFindManyMock.mockResolvedValue([
+        { ...line, documentId: 10, description: `Edition № ${printed}`, document },
+        { ...line, id: 21, documentId: 11, description: `Edition № ${printed}-26`, document },
+      ]);
+      getEditionReceiptIssuesMock.mockResolvedValue([receipt(101, "08/26 (special)")]);
+
+      await expect(
+        savePublicationIssueMappingRegistry({ ...input, documentId: undefined }),
+      ).resolves.toEqual({ errorKey: null });
+
+      expect(upsertExpectationMock.mock.calls.map(([entry]) => entry.create)).toMatchObject([
+        {
+          specialDocumentId: 20,
+          canonicalIssueNumber: `${number}-27`,
+          expectedIssueNumber: `${number}/27 (special)`,
+        },
+        {
+          specialDocumentId: 21,
+          canonicalIssueNumber: `${number}-26`,
+          expectedIssueNumber: `${number}/26 (special)`,
+        },
+      ]);
+    },
+  );
+
+  it("confirms the new year's receipt if it arrives between preview and save", async () => {
+    const document = {
+      ...line.document,
+      documentDate: new Date("2026-12-20"),
+      documentContour: "UA",
+    };
+    publicationIssueFindUniqueMock.mockResolvedValue({ issueNumber: { canonicalValue: "01-26" } });
+    specialDocumentFindManyMock.mockResolvedValue([
+      { ...line, documentId: 10, description: "Edition № 1", document },
+    ]);
+    getEditionReceiptIssuesMock.mockResolvedValue([
+      receipt(102, "01-27 (special)"),
+      receipt(101, "12-26 (special)"),
+      receipt(99, "01-26 (special)"),
+    ]);
+
+    await expect(savePublicationIssueMappingRegistry(input)).resolves.toEqual({ errorKey: null });
+    expect(createMatchMock).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        externalIssueId: 102,
+        externalIssueNumber: "01-27 (special)",
+        quantity: line.quantity,
+        lineTotalAmount: line.lineTotalAmount,
+      }),
+    });
+    expect(upsertExpectationMock).not.toHaveBeenCalled();
+  });
+
+  it("excludes another document's pending issue from a global standard mapping save", async () => {
+    const selectedReceipt = receipt(102, "11-26");
+    getExternalIssuePairsByIdsMock.mockResolvedValue([selectedReceipt]);
+    specialDocumentFindManyMock.mockResolvedValue([]);
+
+    await expect(
+      savePublicationIssueMappingRegistry({
+        locale: "ru",
+        publicationSelections: [],
+        issueMatches: [{ publicationIssueId: 4, matchedIssue: selectedReceipt }],
+      }),
+    ).resolves.toEqual({ errorKey: null });
+
+    expect(specialDocumentFindManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ publicationIssueId: 4, expectedIssue: { is: null } }),
+      }),
+    );
+    expect(deleteExpectationsMock).not.toHaveBeenCalled();
+  });
+});
 
 const createInput = (
   details: Array<{ quantity: string; externalIssueId: number; externalEditionId?: number }> = [],
@@ -570,6 +784,7 @@ describe("saveDocumentLineAllocations", () => {
         where: {
           publicationIssueId: 4,
           document: { isCurrent: true, ocrDraft: { equals: Prisma.DbNull } },
+          expectedIssue: { is: null },
         },
       }),
     );

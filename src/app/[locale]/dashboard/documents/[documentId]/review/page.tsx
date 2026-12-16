@@ -107,14 +107,16 @@ export default async function DocumentReviewPage({
     },
   };
   return (
-    <div className="grid gap-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="m-0 font-[family-name:var(--font-display)] text-3xl">{t("title")}</h1>
+    <div className="grid min-w-0 gap-4 sm:gap-5">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+        <div className="min-w-0">
+          <h1 className="m-0 font-[family-name:var(--font-display)] text-3xl leading-tight">
+            {t("title")}
+          </h1>
           <p className="muted mt-2">{t("description")}</p>
         </div>
         <Link
-          className="text-sm underline underline-offset-4"
+          className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
           href={`/dashboard/documents/${document.id}`}
           locale={locale}
         >

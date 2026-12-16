@@ -1,4 +1,5 @@
 import { scoreTextSimilarity } from "@/lib/publication-mappings/matching";
+import { isUndatedEarlyIssueAtYearEnd } from "./issue-year";
 import { parsePublicationIssueDescriptionRuV1 } from "./parser-ru";
 import { parsePublicationIssueDescriptionUaV1 } from "./parser-ua";
 import type { DocumentContour, ParsedVatInvoice } from "./types";
@@ -90,6 +91,8 @@ export async function enrichScannedPublications<
         `${issue.publicationName} №${repaired}`,
         invoice.documentDate,
       )?.canonicalIssueNumber;
+      // Leave the year open for receipt matching when the source may refer to next year's issue.
+      const keepYearOpen = isUndatedEarlyIssueAtYearEnd(repaired, invoice.documentDate);
       return [
         [
           description,
@@ -98,9 +101,10 @@ export async function enrichScannedPublications<
             issue,
             keys: numberKeys([
               issue.rawIssueNumber,
-              issue.canonicalIssueNumber,
               repaired,
-              ...(canonical ? [canonical] : []),
+              ...(keepYearOpen
+                ? []
+                : [issue.canonicalIssueNumber, ...(canonical ? [canonical] : [])]),
             ]),
           },
         ] as const,

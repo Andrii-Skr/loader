@@ -63,28 +63,42 @@ export function TaxCoverageQueueClient({
   }
 
   return (
-    <div className="grid gap-4">
-      {error ? <p className="text-sm text-[color:var(--destructive)]">{error}</p> : null}
+    <div className="grid min-w-0 gap-4">
+      {error ? (
+        <p className="text-sm text-[color:var(--destructive)]" role="alert">
+          {error}
+        </p>
+      ) : null}
       {activeItems.map((item) => (
         <section
-          className="grid gap-3 rounded-2xl border border-[color:var(--line)] p-4"
+          className="grid min-w-0 gap-3 rounded-2xl border border-[color:var(--line)] p-3 sm:p-4"
           key={item.taxInvoiceDocumentId}
         >
-          <div>
-            <strong>{item.documentNumber ?? item.sourceFileName}</strong>
-            <p className="muted m-0">{item.sourceFileName}</p>
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <h2 className="font-semibold">{item.documentNumber ?? item.sourceFileName}</h2>
+            {item.documentNumber ? (
+              <p className="muted mt-0.5 text-sm">{item.sourceFileName}</p>
+            ) : null}
           </div>
           <div className="grid gap-2">
             {item.candidates.map((candidate) => (
               <div
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[color:var(--panel-strong)] p-3"
+                className="grid min-w-0 gap-3 rounded-xl bg-[color:var(--panel-strong)] p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
                 key={candidate.invoiceDocumentId}
               >
-                <span>
-                  {candidate.documentNumber ?? candidate.sourceFileName} ·{" "}
-                  {candidate.matchedLineCount}/{candidate.totalLineCount}
-                </span>
+                <div className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
+                  <strong className="font-medium">
+                    {candidate.documentNumber ?? candidate.sourceFileName}
+                  </strong>
+                  {candidate.documentNumber ? (
+                    <span className="muted text-xs">{candidate.sourceFileName}</span>
+                  ) : null}
+                  <span className="muted text-xs tabular-nums">
+                    {labels.matched} {candidate.matchedLineCount}/{candidate.totalLineCount}
+                  </span>
+                </div>
                 <Button
+                  className="min-h-11 w-full sm:w-auto"
                   disabled={isPending}
                   onClick={() => confirm(item.taxInvoiceDocumentId, candidate.invoiceDocumentId)}
                   size="sm"

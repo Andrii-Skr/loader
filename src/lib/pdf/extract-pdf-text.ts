@@ -91,7 +91,27 @@ export type PdfPageDetails = {
 export const extractPdfPages = async (binary: Uint8Array): Promise<string[]> =>
   (await extractPdfPageDetails(binary)).map((page) => page.text);
 
-export const extractPdfPageDetails = async (binary: Uint8Array): Promise<PdfPageDetails[]> => {
+export const extractPdfPageDetails = (binary: Uint8Array): Promise<PdfPageDetails[]> =>
+  readPdfPages(binary, false);
+
+export const extractVisiblePdfPages = (binary: Uint8Array) => readPdfPages(binary, true);
+
+export const extractVisiblePdfText = async (filePath: string): Promise<string> => {
+  const pages = await extractVisiblePdfPages(new Uint8Array(await readFile(filePath)));
+  if (!pages)
+    throw new PdfExtractionError("pdfHasNoTextLayer", "A readable PDF text layer is required.");
+  return pages
+    .map(({ text }) => text)
+    .join("\n\n")
+    .trim();
+};
+
+function readPdfPages(binary: Uint8Array, visibleTextOnly: false): Promise<PdfPageDetails[]>;
+function readPdfPages(binary: Uint8Array, visibleTextOnly: true): Promise<PdfPageDetails[] | null>;
+async function readPdfPages(
+  binary: Uint8Array,
+  visibleTextOnly: boolean,
+): Promise<PdfPageDetails[] | null> {
   try {
     await ensurePdfJsSetup();
 
@@ -114,7 +134,8 @@ export const extractPdfPageDetails = async (binary: Uint8Array): Promise<PdfPage
         if (!page) continue;
         const content = await page.getTextContent();
         const items = content.items.filter((item) => "str" in item);
-        if (/Номер\s+замовлення/u.test(pageText) && /Знижка/u.test(pageText)) {
+        const isDiscountTable = /Номер\s+замовлення/u.test(pageText) && /Знижка/u.test(pageText);
+        if (isDiscountTable && !visibleTextOnly) {
           pages[index] = preserveEmptyDiscountAmounts(items) ?? pageText;
           continue;
         }
@@ -124,6 +145,11 @@ export const extractPdfPageDetails = async (binary: Uint8Array): Promise<PdfPage
             operation === OPS.setTextRenderingMode &&
             operators.argsArray[operationIndex]?.[0] === 3,
         );
+        if (visibleTextOnly && scanned) return null;
+        if (isDiscountTable) {
+          pages[index] = preserveEmptyDiscountAmounts(items) ?? pageText;
+          continue;
+        }
         if (scanned || getRuInvoiceIdentity(pageText)) {
           const words = items.map((item) => ({
             text: item.str,
@@ -141,6 +167,7 @@ export const extractPdfPageDetails = async (binary: Uint8Array): Promise<PdfPage
           }
         }
       }
+      if (visibleTextOnly && scannedPages.length > 0) return null;
       if (scannedPages.length > 0) {
         const ocrPages = await extractPdfTextWithOcr(binary, scannedPages, pages.join("\n"));
         for (const [pageNumber, detail] of ocrPages) {
@@ -215,7 +242,7 @@ export const extractPdfPageDetails = async (binary: Uint8Array): Promise<PdfPage
       error instanceof Error ? error.message : undefined,
     );
   }
-};
+}
 
 const extractPdfTextWithOcr = async (
   binary: Uint8Array,

@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applyInitialIssueSuggestions,
   buildSavedMappingRows,
   collectSelectionIdsFromRows,
   createDraftMappingRow,
   getRowExternalEditionId,
   pickInitialIssueCandidate,
+  pickInitialPublicationCandidate,
   syncIssueSelectionWithCandidates,
 } from "@/lib/publication-mappings/editor";
 import type { PublicationIssueMappingRow } from "@/lib/publication-mappings/types";
@@ -80,6 +82,36 @@ describe("collectSelectionIdsFromRows", () => {
     expect(collectSelectionIdsFromRows(rows)).toEqual({
       publicationSelectionIds: [20],
     });
+  });
+
+  it("keeps a saved expectation from being replaced by an automatically selected issue", () => {
+    const draft = createDraftMappingRow({
+      parsedPublicationName: "Локальное издание",
+      parsedIssueNumber: "04-26",
+      rowId: "draft-1",
+    });
+    const expectedEdition = { externalEditionId: 10, externalEditionName: "А" };
+    const rows = applyInitialIssueSuggestions(
+      [
+        { ...draft, draftPublicationSelection: expectedEdition },
+        {
+          ...draft,
+          rowId: "saved-1",
+          savedPublicationMapping: {
+            id: 1,
+            sourceCode: "idz-ukr",
+            sourceDisplayName: "IDZ-UKR",
+            externalEditionId: 20,
+            externalEditionName: "Б",
+          },
+          draftIssueSelection: { externalIssueId: 100, externalIssueNumber: "04-26" },
+        },
+      ],
+      undefined,
+      { ...expectedEdition, expectedIssueNumber: "04-26", receiptCandidates: [] },
+    );
+    expect(rows.every(({ draftIssueSelection }) => draftIssueSelection === null)).toBe(true);
+    expect(collectSelectionIdsFromRows(rows)).toEqual({ publicationSelectionIds: [20] });
   });
 });
 
@@ -156,6 +188,27 @@ describe("syncIssueSelectionWithCandidates", () => {
   });
 });
 
+describe("pickInitialPublicationCandidate", () => {
+  it("leaves a similar edition for manual selection even if it is the only result", () => {
+    expect(
+      pickInitialPublicationCandidate([
+        { externalEditionId: 5, externalEditionName: "Садовод", isExactMatch: false, score: 0.92 },
+      ]),
+    ).toBeNull();
+  });
+
+  it("selects only an unambiguous exact edition", () => {
+    const match = {
+      externalEditionId: 5,
+      externalEditionName: "Садовод",
+      isExactMatch: true,
+      score: 1,
+    };
+    expect(pickInitialPublicationCandidate([match])).toEqual(match);
+    expect(pickInitialPublicationCandidate([match, { ...match, externalEditionId: 6 }])).toBeNull();
+  });
+});
+
 describe("pickInitialIssueCandidate", () => {
   it("selects the exact issue candidate for an already mapped edition", () => {
     expect(
@@ -169,5 +222,15 @@ describe("pickInitialIssueCandidate", () => {
       isExactMatch: true,
       score: 1,
     });
+  });
+
+  it("leaves matching numbers for manual selection when more than one record matches", () => {
+    const match = {
+      externalIssueId: 5,
+      externalIssueNumber: "06-31",
+      isExactMatch: true,
+      score: 1,
+    };
+    expect(pickInitialIssueCandidate([match, { ...match, externalIssueId: 6 }])).toBeNull();
   });
 });

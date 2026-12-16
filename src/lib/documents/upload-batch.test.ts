@@ -5,6 +5,7 @@ import {
   getPartyRetrySourcePages,
   getPendingPartySelections,
   reconcilePartyRetry,
+  retryOtherPendingInvoices,
   uploadDocumentBatch,
 } from "./upload-batch";
 
@@ -217,3 +218,47 @@ it.each(["throw", "session"])(
     expect(result.remainingFiles).toHaveLength(1);
   },
 );
+
+it("preserves refreshed questions and unconfirmed files when a later retry loses its response", async () => {
+  const [confirmed, ...others] = [...files, new File(["four"], "four.pdf")];
+  const waiting = [2, 3, 4].map((page, index) => ({
+    file: others[index],
+    fileName: others[index].name,
+    sourcePages: [page],
+    selection: { questions: [] },
+    choices: {},
+  }));
+  const selection = {
+    questions: [
+      {
+        role: "supplier" as const,
+        sourceTaxId: null,
+        sourceName: "Other",
+        suggestedName: "Other",
+        options: [],
+      },
+    ],
+  };
+  const upload = vi
+    .fn()
+    .mockResolvedValueOnce({
+      ...success,
+      successCount: 0,
+      replacementCount: 0,
+      results: [
+        {
+          fileName: waiting[0].fileName,
+          sourcePages: [2],
+          errorKey: "partySelectionRequired",
+          partySelection: selection,
+        },
+      ],
+    })
+    .mockRejectedValueOnce(new Error("Lost response"));
+
+  const result = await retryOtherPendingInvoices(waiting, confirmed, upload);
+
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(result.partySelections).toEqual([{ ...waiting[0], selection }, ...waiting.slice(1)]);
+  expect(result.requestFailedFile).toBe(waiting[1].fileName);
+});

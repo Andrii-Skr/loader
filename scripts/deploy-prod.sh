@@ -19,8 +19,8 @@ Commands:
   seed     Create or update the administrator defined by ADMIN_* variables.
   up       Build, start, and health-check the app without migrations.
   down     Stop and remove application containers (uploads volume is retained).
-  restart  Restart the application container.
-  logs     Follow application logs.
+  restart  Restart the application and receipt check containers.
+  logs     Follow application and receipt check logs.
   status   Show application container status.
 EOF
 }
@@ -57,7 +57,7 @@ update_source() {
 deploy() {
   update_source
   compose --profile migrate run --rm --build migrate
-  compose up -d --build --wait app
+  compose up -d --build --wait app receipt-check
   compose ps
 }
 
@@ -76,7 +76,7 @@ case "${1:-}" in
     ;;
   up)
     require_runtime
-    compose up -d --build --wait app
+    compose up -d --build --wait app receipt-check
     compose ps
     ;;
   down)
@@ -85,12 +85,12 @@ case "${1:-}" in
     ;;
   restart)
     require_runtime
-    compose restart app
+    compose restart app receipt-check
     compose ps
     ;;
   logs)
     require_runtime
-    compose logs --tail="${LOG_TAIL:-200}" --follow app
+    compose logs --tail="${LOG_TAIL:-200}" --follow app receipt-check
     ;;
   status)
     require_runtime

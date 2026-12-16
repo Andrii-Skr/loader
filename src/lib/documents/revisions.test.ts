@@ -15,6 +15,7 @@ const tx = vi.hoisted(() => ({
   },
   specialDocument: { findMany: vi.fn(), update: vi.fn() },
   specialDocumentExternalMatch: { create: vi.fn() },
+  expectedPublicationIssue: { create: vi.fn() },
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -134,6 +135,18 @@ describe("copyDocumentIssueMappings", () => {
     externalMatches: [match],
   };
   const split = { ...single, _count: { externalMatches: 2 } };
+  const pending = {
+    publicationIssueId: 5,
+    _count: { externalMatches: 0 },
+    externalMatches: [],
+    expectedIssue: {
+      externalEditionId: 1,
+      externalEditionName: "Edition",
+      canonicalIssueNumber: "04-26",
+      expectedIssueNumber: "04-26 (special)",
+      receiptCandidates: [{ externalIssueId: 101, externalIssueNumber: "04-26 (regular)" }],
+    },
+  };
   const target = {
     id: 30,
     publicationIssueId: 5,
@@ -148,6 +161,7 @@ describe("copyDocumentIssueMappings", () => {
     tx.specialDocument.findMany.mockReset();
     tx.specialDocument.update.mockReset();
     tx.specialDocumentExternalMatch.create.mockReset();
+    tx.expectedPublicationIssue.create.mockReset();
   });
   it.each([
     [single, split],
@@ -181,5 +195,20 @@ describe("copyDocumentIssueMappings", () => {
         isPrimary: true,
       },
     });
+  });
+
+  it("carries an unambiguous expectation and its receipt candidates to the replacement invoice", async () => {
+    tx.specialDocument.findMany.mockResolvedValueOnce([pending]).mockResolvedValueOnce([target]);
+    expect(await copyDocumentIssueMappings({ sourceDocumentId: 10, targetDocumentId: 11 })).toBe(1);
+    expect(tx.expectedPublicationIssue.create).toHaveBeenCalledWith({
+      data: { specialDocumentId: 30, ...pending.expectedIssue },
+    });
+    expect(tx.specialDocumentExternalMatch.create).not.toHaveBeenCalled();
+  });
+
+  it("leaves ambiguous confirmed and provisional choices for the replacement invoice to review", async () => {
+    tx.specialDocument.findMany.mockResolvedValueOnce([pending, single]);
+    expect(await copyDocumentIssueMappings({ sourceDocumentId: 10, targetDocumentId: 11 })).toBe(0);
+    expect(tx.expectedPublicationIssue.create).not.toHaveBeenCalled();
   });
 });

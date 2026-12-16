@@ -140,60 +140,94 @@ export default async function LocalizedDashboardPage({
     actions: t("table.actions"),
   };
 
-  const serializedDocuments = documents.map((document) => ({
-    id: document.id,
-    documentTypeId: document.documentTypeId,
-    documentTypeName: documentTypeLabel(document.documentTypeId),
-    label: formatDocumentLabel({
-      documentType: document.documentType,
-      documentNumber: document.documentNumber,
-      documentDate: document.documentDate,
-      fallback: document.sourceFileName,
-      onWord: t("documentDatePrefix"),
-    }),
-    documentSearchValue: formatDocumentSearchValue({
-      documentNumber: document.documentNumber,
-      documentDate: document.documentDate,
-    }),
-    documentDateIso: document.documentDate?.toISOString().slice(0, 10) ?? null,
-    supplierTaxId: document.supplier?.taxId ?? null,
-    supplierName: document.supplier?.name ?? null,
-    recipientName: document.recipient?.name ?? null,
-    totalAmount: formatCurrency(
-      format,
-      document.totalAmount?.toString() ?? null,
-      document.currency,
-      document.documentContour,
-      common("pending"),
+  const documentDrafts = documents.map(({ ocrDraft }) => readOcrDraft(ocrDraft));
+  const suggestedPartyIds = (role: "supplierId" | "recipientId") => [
+    ...new Set(
+      documentDrafts.flatMap((draft) => {
+        const id = draft?.suggestedParties?.[role];
+        return id === undefined ? [] : [id];
+      }),
     ),
-    totalAmountValue: document.totalAmount === null ? null : Number(document.totalAmount),
-    totalAmountRaw: document.totalAmount?.toString() ?? null,
-    currency: getDocumentCurrency(document.currency, document.documentContour),
-    mappingStatus: document.mappingStatus,
-    reviewRequired: document.reviewRequired,
-    lineItemsCount: document.ocrDraft
-      ? (readOcrDraft(document.ocrDraft)?.rows.length ?? document._count.lineItems)
-      : document._count.lineItems,
-    hasTaxInvoice: document.hasTaxInvoice,
-    documentDate: document.documentDate,
-    versionHistory: document.versionHistory.map((version) => ({
-      id: version.id,
-      sourceFileName: version.sourceFileName,
-      documentNumber: version.documentNumber ?? common("pending"),
-      documentDate: formatDocumentDate(version.documentDate, common("pending")),
-      supplierName: version.supplier?.name ?? common("pending"),
-      recipientName: version.recipient?.name ?? common("pending"),
+  ];
+  const suggestedSupplierIds = suggestedPartyIds("supplierId");
+  const suggestedRecipientIds = suggestedPartyIds("recipientId");
+  const partySelect = { id: true, name: true, taxId: true } as const;
+  const [suggestedSuppliers, suggestedRecipients] = await Promise.all([
+    suggestedSupplierIds.length
+      ? prisma.supplier.findMany({
+          where: { id: { in: suggestedSupplierIds } },
+          select: partySelect,
+        })
+      : [],
+    suggestedRecipientIds.length
+      ? prisma.recipient.findMany({
+          where: { id: { in: suggestedRecipientIds } },
+          select: partySelect,
+        })
+      : [],
+  ]);
+  const supplierById = new Map(suggestedSuppliers.map((party) => [party.id, party]));
+  const recipientById = new Map(suggestedRecipients.map((party) => [party.id, party]));
+  const serializedDocuments = documents.map((document, index) => {
+    const draft = documentDrafts[index];
+    const supplier =
+      document.supplier ?? supplierById.get(draft?.suggestedParties?.supplierId ?? 0);
+    const recipient =
+      document.recipient ?? recipientById.get(draft?.suggestedParties?.recipientId ?? 0);
+    return {
+      id: document.id,
+      documentTypeId: document.documentTypeId,
+      documentTypeName: documentTypeLabel(document.documentTypeId),
+      label: formatDocumentLabel({
+        documentType: document.documentType,
+        documentNumber: document.documentNumber,
+        documentDate: document.documentDate,
+        fallback: document.sourceFileName,
+        onWord: t("documentDatePrefix"),
+      }),
+      documentSearchValue: formatDocumentSearchValue({
+        documentNumber: document.documentNumber,
+        documentDate: document.documentDate,
+      }),
+      documentDateIso: document.documentDate?.toISOString().slice(0, 10) ?? null,
+      supplierTaxId: supplier?.taxId ?? null,
+      supplierName: supplier?.name ?? null,
+      recipientName: recipient?.name ?? null,
       totalAmount: formatCurrency(
         format,
-        version.totalAmount?.toString() ?? null,
-        version.currency,
-        version.documentContour,
+        document.totalAmount?.toString() ?? null,
+        document.currency,
+        document.documentContour,
         common("pending"),
       ),
-      revision: version.revision,
-      isCurrent: version.isCurrent,
-    })),
-  }));
+      totalAmountValue: document.totalAmount === null ? null : Number(document.totalAmount),
+      totalAmountRaw: document.totalAmount?.toString() ?? null,
+      currency: getDocumentCurrency(document.currency, document.documentContour),
+      mappingStatus: document.mappingStatus,
+      reviewRequired: document.reviewRequired,
+      partySelectionRequired: Boolean(draft?.suggestedParties) && (!supplier || !recipient),
+      lineItemsCount: draft?.rows.length ?? document._count.lineItems,
+      hasTaxInvoice: document.hasTaxInvoice,
+      documentDate: document.documentDate,
+      versionHistory: document.versionHistory.map((version) => ({
+        id: version.id,
+        sourceFileName: version.sourceFileName,
+        documentNumber: version.documentNumber ?? common("pending"),
+        documentDate: formatDocumentDate(version.documentDate, common("pending")),
+        supplierName: version.supplier?.name ?? common("pending"),
+        recipientName: version.recipient?.name ?? common("pending"),
+        totalAmount: formatCurrency(
+          format,
+          version.totalAmount?.toString() ?? null,
+          version.currency,
+          version.documentContour,
+          common("pending"),
+        ),
+        revision: version.revision,
+        isCurrent: version.isCurrent,
+      })),
+    };
+  });
 
   const { actionableDocuments, completedGroups } = splitRegistryDocuments({
     documents: serializedDocuments,
@@ -217,10 +251,10 @@ export default async function LocalizedDashboardPage({
   ).sort(partyNameCollator.compare);
 
   return (
-    <div style={{ display: "grid", gap: 24 }}>
-      <Card className="grid gap-6 rounded-[34px] p-[26px]">
-        <div style={{ display: "grid", gap: 8 }}>
-          <h1 className="section-title" style={{ fontSize: "clamp(2.2rem, 4vw, 4rem)" }}>
+    <div className="grid min-w-0 gap-4 sm:gap-6">
+      <Card className="grid min-w-0 gap-4 rounded-3xl p-4 sm:gap-6 sm:rounded-[34px] sm:p-[26px]">
+        <div className="grid gap-2">
+          <h1 className="section-title text-[clamp(2rem,4vw,4rem)]!">
             {t("titleLine1")}
             {t("titleLine2") ? (
               <>
@@ -231,46 +265,50 @@ export default async function LocalizedDashboardPage({
           </h1>
         </div>
 
-        <div
-          style={{
-            padding: 22,
-            borderRadius: 28,
-            background: "var(--panel-strong)",
-            border: "1px solid var(--line)",
-          }}
-        >
+        <div className="min-w-0 rounded-2xl border border-[color:var(--line)] bg-[color:var(--panel-strong)] p-3 sm:rounded-[28px] sm:p-[22px]">
           <UploadInvoiceForm />
         </div>
       </Card>
 
-      <Card className="grid gap-[18px] rounded-[34px] p-6">
-        <div
-          style={{ display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}
-        >
+      <Card className="grid min-w-0 gap-4 rounded-3xl p-4 sm:gap-[18px] sm:rounded-[34px] sm:p-6">
+        <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 sm:gap-4">
           <div>
-            <h2 style={{ margin: 0, fontFamily: "var(--font-display)", fontSize: "2rem" }}>
+            <h2 className="m-0 font-[var(--font-display)] text-2xl sm:text-[2rem]">
               {t("registryTitle")}
             </h2>
-            <p className="muted" style={{ margin: "8px 0 0" }}>
-              {t("registryDescription")}
-            </p>
+            <p className="muted mt-1.5 text-sm sm:mt-2 sm:text-base">{t("registryDescription")}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Badge>{common("records", { count: documents.length })}</Badge>
-            <Button asChild size="sm" variant="outline">
+          <div className="grid w-full min-w-0 grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-3">
+            <Badge className="w-fit">{common("records", { count: documents.length })}</Badge>
+            <Button
+              asChild
+              className="h-auto min-h-11 px-3 py-1.5 text-center text-xs whitespace-normal sm:min-h-9 sm:text-sm"
+              size="sm"
+              variant="outline"
+            >
               <Link href="/dashboard/counterparties" locale={locale}>
                 {common("counterparties")}
               </Link>
             </Button>
             {canUseWorkspace ? (
-              <Button asChild size="sm" variant="outline">
+              <Button
+                asChild
+                className="h-auto min-h-11 px-3 py-1.5 text-center text-xs whitespace-normal sm:min-h-9 sm:text-sm"
+                size="sm"
+                variant="outline"
+              >
                 <Link href="/dashboard/tax-coverage" locale={locale}>
                   {t("taxCoverageQueue")}
                 </Link>
               </Button>
             ) : null}
             {canUseWorkspace ? (
-              <Button asChild size="sm" variant="outline">
+              <Button
+                asChild
+                className="h-auto min-h-11 px-3 py-1.5 text-center text-xs whitespace-normal sm:min-h-9 sm:text-sm"
+                size="sm"
+                variant="outline"
+              >
                 <Link
                   href={{
                     pathname: "/dashboard/publication-issue-mappings",

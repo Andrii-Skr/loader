@@ -166,7 +166,10 @@ const allocateFooterVat = (
   return { lineItems, complete };
 };
 
-export const parseRuPaymentInvoice = (rawText: string): ParsedVatInvoice => {
+export const parseRuPaymentInvoice = (
+  rawText: string,
+  { visiblePdfText = false } = {},
+): ParsedVatInvoice => {
   const positionedVatPayment = rawText.includes("\t")
     ? parseOcrVatPaymentInvoice(rawText, getRuInvoiceHeader(rawText), parsePaymentDate)
     : null;
@@ -196,7 +199,7 @@ export const parseRuPaymentInvoice = (rawText: string): ParsedVatInvoice => {
       )
     )
       throw error;
-    const alternate = parseRuPaymentAlternate(compatible);
+    const alternate = parseRuPaymentAlternate(compatible, visiblePdfText);
     if (!alternate) throw error;
     return { ...alternate, rawText };
   }
@@ -213,7 +216,7 @@ export const parseRuPaymentInvoice = (rawText: string): ParsedVatInvoice => {
     !observed.lineItems.length &&
     !observed.incompleteLineItems?.length
   ) {
-    const alternate = parseRuPaymentAlternate(compatible, observed);
+    const alternate = parseRuPaymentAlternate(compatible, visiblePdfText, observed);
     if (alternate) return { ...alternate, rawText };
   }
   return observed;
@@ -290,6 +293,7 @@ export const recoverVisibleRuPaymentRows = (text: string, positioned: string): s
 
 const parseRuPaymentAlternate = (
   rawText: string,
+  visiblePdfText: boolean,
   prior?: ParsedVatInvoice,
 ): ParsedVatInvoice | null => {
   const header = getRuInvoiceHeader(rawText);
@@ -383,11 +387,27 @@ const parseRuPaymentAlternate = (
     vatAmount,
     rawText,
   };
+  const amounts = {
+    lineItems,
+    baseAmount,
+    vatAmount,
+    totalAmount: source.total,
+    incompleteLineItems,
+  };
+  const verifiedTextTable =
+    visiblePdfText &&
+    source.subtotal !== null &&
+    source.count === lineItems.length &&
+    [invoice.supplier, invoice.recipient].every(
+      (party) => party.name && party.taxId && !invalidPartyTaxId(party),
+    ) &&
+    source.rows.every((row, index) => row.sourceLineNo === index + 1) &&
+    !needsInvoiceReview(amounts);
   return {
     ...invoice,
     lineItems,
     ...(incompleteLineItems.length ? { incompleteLineItems } : {}),
-    reviewRequired: true,
+    reviewRequired: !verifiedTextTable,
   };
 };
 

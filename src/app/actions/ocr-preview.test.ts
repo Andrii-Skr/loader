@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ocrPreviewMaxBytes } from "@/lib/documents/ocr-preview";
 
 const mocks = vi.hoisted(() => ({
+  ocrEnabled: true,
   auth: vi.fn(),
   recognize: vi.fn(),
   AdapterError: class extends Error {
@@ -13,6 +14,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/auth", () => ({ auth: mocks.auth }));
+vi.mock("@/lib/pdf/ocr-config", () => ({
+  get invoiceOcrEnabled() {
+    return mocks.ocrEnabled;
+  },
+}));
 vi.mock("@/lib/pdf/rust-ocr", () => ({
   recognizeRustOcr: mocks.recognize,
   RustOcrError: mocks.AdapterError,
@@ -48,7 +54,16 @@ const invoice = (number: string) => `Счет на оплату № ${number} о
 describe("previewRustOcr", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.ocrEnabled = true;
     mocks.auth.mockResolvedValue({ user: { id: 1, role: "VIEWER" } });
+  });
+
+  it("does not invoke the OCR adapter when previews are disabled", async () => {
+    mocks.ocrEnabled = false;
+    await expect(previewRustOcr(upload(sampleFile()))).resolves.toEqual({
+      errorKey: "ocrUnavailable",
+    });
+    expect(mocks.recognize).not.toHaveBeenCalled();
   });
 
   it("requires a session before reading the multipart file or running OCR", async () => {

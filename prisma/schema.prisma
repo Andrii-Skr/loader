@@ -183,11 +183,32 @@ model SpecialDocument {
   document                    Document                       @relation(fields: [documentId], references: [id], onDelete: Cascade)
   publicationIssue            PublicationIssue?              @relation(fields: [publicationIssueId], references: [id], onDelete: SetNull)
   externalMatches             SpecialDocumentExternalMatch[]
+  expectedIssue               ExpectedPublicationIssue?
 
   @@unique([documentId, lineNo], map: "special_documents_document_line_key")
   @@index([documentId])
   @@index([publicationIssueId])
   @@map("special_documents")
+  @@schema("pdf_loader")
+}
+
+model ExpectedPublicationIssue {
+  specialDocumentId    Int             @id @map("special_document_id")
+  externalEditionId    Int             @map("external_edition_id")
+  externalEditionName  String          @map("external_edition_name")
+  canonicalIssueNumber String          @map("canonical_issue_number")
+  expectedIssueNumber  String          @map("expected_issue_number")
+  receiptCandidates    Json?           @map("receipt_candidates")
+  specialDocument      SpecialDocument @relation(fields: [specialDocumentId], references: [id], onDelete: Cascade)
+
+  @@map("expected_publication_issues")
+  @@schema("pdf_loader")
+}
+
+model PublicationReceiptCheckRun {
+  localDate DateTime @id @map("local_date") @db.Date
+
+  @@map("publication_receipt_check_runs")
   @@schema("pdf_loader")
 }
 

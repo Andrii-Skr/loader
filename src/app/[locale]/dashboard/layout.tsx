@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 
 import { logout } from "@/app/actions/auth";
 import { auth } from "@/auth";
+import { AccountMenu } from "@/components/layout/account-menu";
 import { HeaderControls } from "@/components/layout/header-controls";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Link, redirect } from "@/i18n/navigation";
 import { type AppLocale, routing } from "@/i18n/routing";
@@ -30,72 +30,52 @@ export default async function LocalizedDashboardLayout({
     return null;
   }
 
-  const roleLabel = (user.role ?? "OPERATOR").toLowerCase();
-
-  const common = await getTranslations({ locale, namespace: "Common" });
+  const [common, accounts] = await Promise.all([
+    getTranslations({ locale, namespace: "Common" }),
+    getTranslations({ locale, namespace: "UserCreation" }),
+  ]);
   const userLabel = user.name ?? user.login ?? common("unknownUser");
+  const roleLabel = accounts(`roles.${user.role ?? "OPERATOR"}`);
 
   return (
-    <div style={{ minHeight: "100vh", padding: "24px 0 40px" }}>
-      <div className="shell" style={{ display: "grid", gap: 18 }}>
-        <Card className="flex flex-wrap items-center justify-between gap-4 rounded-[30px] px-[22px] py-[18px]">
-          <div style={{ display: "grid", gap: 4 }}>
+    <div className="min-h-dvh pt-3 pb-10 sm:pt-6">
+      <div className="shell grid min-w-0 gap-4 sm:gap-5">
+        <Card className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 rounded-[24px] p-3.5 sm:px-5 lg:grid-cols-[minmax(0,1fr)_auto_auto]">
+          <div className="grid min-w-0 gap-0.5">
             <Link
+              className="w-fit max-w-full truncate font-[family-name:var(--font-display)] text-xl sm:text-[1.6rem]"
               href="/dashboard"
               locale={locale}
-              style={{ fontFamily: "var(--font-display)", fontSize: "1.6rem" }}
             >
               {common("appName")}
             </Link>
-            <span className="muted">
+            <span className="muted truncate text-xs sm:text-sm">
               {userLabel} · {roleLabel}
             </span>
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-3">
-            <HeaderControls
-              currentLocale={locale}
-              headerControlsLabel={common("headerControlsLabel")}
-              languageLabel={common("language")}
-              localeLabels={{
-                en: common("localeEn"),
-                ru: common("localeRu"),
-                uk: common("localeUk"),
-              }}
-              themeLabel={common("theme")}
-              themeLabels={{
-                dark: common("themeDark"),
-                light: common("themeLight"),
-                system: common("themeSystem"),
-              }}
+          <HeaderControls
+            className="col-span-2 row-start-2 lg:col-span-1 lg:col-start-2 lg:row-start-1"
+            currentLocale={locale}
+            headerControlsLabel={common("headerControlsLabel")}
+            languageLabel={common("language")}
+            localeLabels={{
+              en: common("localeEn"),
+              ru: common("localeRu"),
+              uk: common("localeUk"),
+            }}
+            themeLabel={common("theme")}
+            themeLabels={{
+              dark: common("themeDark"),
+              light: common("themeLight"),
+              system: common("themeSystem"),
+            }}
+          />
+          <div className="col-start-2 row-start-1 lg:col-start-3">
+            <AccountMenu
+              canAddUser={user.role === "ADMIN"}
+              locale={locale}
+              logoutAction={logout.bind(null, locale)}
             />
-            {user.role === "ADMIN" ? (
-              <div className="header-control header-control--action">
-                <div className="header-control__segmented header-control__segmented--action">
-                  <Button
-                    asChild
-                    className="header-control__chip header-control__chip--action"
-                    variant="ghost"
-                  >
-                    <Link href="/dashboard/users/new" locale={locale}>
-                      {common("addUser")}
-                    </Link>
-                  </Button>
-                </div>
-              </div>
-            ) : null}
-            <div className="header-control header-control--action">
-              <div className="header-control__segmented header-control__segmented--action">
-                <form action={logout.bind(null, locale)}>
-                  <Button
-                    className="header-control__chip header-control__chip--action"
-                    type="submit"
-                    variant="ghost"
-                  >
-                    {common("logout")}
-                  </Button>
-                </form>
-              </div>
-            </div>
           </div>
         </Card>
         {children}

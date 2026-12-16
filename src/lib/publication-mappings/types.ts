@@ -20,10 +20,31 @@ export type IssueNumberCandidateDto = {
   score: number;
 };
 
+export type ReceiptIssueCandidate = Pick<
+  DocumentIssueMatchDto,
+  "externalIssueId" | "externalIssueNumber"
+>;
+
+export type ExpectedIssuePreview = { templateIssueId: number; expectedIssueNumber: string };
+
+export type ExpectedIssueSuggestion =
+  | { kind: "expected"; preview: ExpectedIssuePreview }
+  | { kind: "received"; candidates: ReceiptIssueCandidate[] }
+  | { kind: "unavailable" };
+
+export type SavedExpectedIssue = {
+  externalEditionId: number;
+  externalEditionName: string;
+  expectedIssueNumber: string;
+  receiptCandidates: ReceiptIssueCandidate[];
+  reviewDocumentId?: number;
+};
+
 export type LoadPublicationIssueEditorData = {
   publicationCandidates: PublicationCandidateDto[];
   autoSelectedPublicationCandidateId: number | null;
   initialIssueNumberCandidatesByEditionId: Record<number, IssueNumberCandidateDto[]>;
+  initialIssueSuggestionsByEditionId?: Record<number, ExpectedIssueSuggestion>;
 };
 
 export type PublicationDraftSelection = {
@@ -106,6 +127,8 @@ export type PublicationIssueMappingRow = {
   savedPublicationMapping: PublicationMappingDto | null;
   draftPublicationSelection: PublicationDraftSelection | null;
   draftIssueSelection: IssueNumberDraftSelection | null;
+  draftExpectedIssue?: ExpectedIssuePreview | null;
+  expectedEditionOnly?: boolean;
 };
 
 export type SavePublicationIssueMappingRegistryInput = {
@@ -120,6 +143,7 @@ export type SavePublicationIssueMappingRegistryInput = {
     documentId?: number;
     matchDetails?: DocumentExternalMatchDetailDto[];
     matchedIssue: DocumentIssueMatchDto | null;
+    expectedIssue?: { externalEditionId: number; templateIssueId: number };
   }>;
 };
 
@@ -145,6 +169,7 @@ export type PublicationIssueDocumentOccurrence = {
 };
 
 export type PublicationIssueRegistryItem = PublicationIssueMatchSummary & {
+  expectedIssue?: SavedExpectedIssue;
   hasConfirmedDocumentMatch: boolean;
   documentOccurrences: PublicationIssueDocumentOccurrence[];
   documentOccurrenceCount: number;

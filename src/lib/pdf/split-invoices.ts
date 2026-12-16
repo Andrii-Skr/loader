@@ -4,8 +4,15 @@ import { PDFDocument } from "pdf-lib";
 
 import { ocrPreviewMaxBytes } from "@/lib/documents/ocr-preview";
 import { getOcrFileFormat } from "@/lib/files/ocr-file-format";
-import { PdfExtractionError, type PdfPageDetails, extractPdfPageDetails } from "./extract-pdf-text";
+import {
+  PdfExtractionError,
+  type PdfPageDetails,
+  extractPdfPageDetails,
+  extractVisiblePdfPages,
+} from "./extract-pdf-text";
+import { needsInvoiceReview } from "./integrity";
 import { getRuInvoiceIdentity, removeRuInvoiceHeader } from "./invoice-ru";
+import { invoiceOcrEnabled } from "./ocr-config";
 import {
   financialPageStructureScore,
   getSupportingVatEvidence,
@@ -21,36 +28,37 @@ import {
 import { detectAndParseDocument } from "./registry";
 import { isValidRuTaxId } from "./tax-id";
 
-type OcrEngine = "rust" | "legacy";
+type ExtractionSource = "rust" | "legacy" | "text";
+type ExtractedPages = { pages: PdfPageDetails[]; source: ExtractionSource };
 
 // Counterparty confirmation resubmits the source file. Reuse OCR and in-flight work.
-const pageCache = new Map<string, { expiresAt: number; pages: Promise<PdfPageDetails[]> }>();
+const pageCache = new Map<string, { expiresAt: number; extraction: Promise<ExtractedPages> }>();
 const getCachedPages = async (
   bytes: Uint8Array,
-  engine: OcrEngine,
-  load: () => Promise<PdfPageDetails[]>,
-): Promise<PdfPageDetails[]> => {
+  engine: ExtractionSource,
+  load: () => Promise<ExtractedPages>,
+): Promise<ExtractedPages> => {
   const key = `${engine}:${createHash("sha256").update(bytes).digest("hex")}`;
   const now = Date.now();
   for (const [hash, entry] of pageCache) {
     if (entry.expiresAt <= now) pageCache.delete(hash);
   }
   const cached = pageCache.get(key);
-  if (cached) return cached.pages;
+  if (cached) return cached.extraction;
   while (pageCache.size >= 4) {
     const oldest = pageCache.keys().next().value;
     if (oldest !== undefined) pageCache.delete(oldest);
   }
-  const entry = { expiresAt: now + 10 * 60 * 1000, pages: load() };
+  const entry = { expiresAt: now + 10 * 60 * 1000, extraction: load() };
   pageCache.set(key, entry);
   try {
-    const pages = await entry.pages;
+    const extraction = await entry.extraction;
     if (
-      pages.reduce((length, page) => length + page.text.length, 0) > 1_000_000 &&
+      extraction.pages.reduce((length, page) => length + page.text.length, 0) > 1_000_000 &&
       pageCache.get(key) === entry
     )
       pageCache.delete(key);
-    return pages;
+    return extraction;
   } catch (error) {
     if (pageCache.get(key) === entry) pageCache.delete(key);
     throw error;
@@ -307,20 +315,21 @@ export function groupRustInvoicePages(pages: string[]): InvoicePages[] {
 export type PreparedInvoiceFile = {
   file: File;
   extractedText: string;
-  ocrEngine: OcrEngine;
+  ocrEngine: ExtractedPages["source"];
   sourcePages?: number[];
   reviewRequired?: true;
 };
 
 const invalidPages = () => new PdfExtractionError("pdfReadFailed", "Invalid invoice pages");
 
-async function getRustPages(file: File): Promise<PdfPageDetails[]> {
+async function getRustPages(file: File): Promise<ExtractedPages> {
   // Grouping is also used by standalone QA scripts. Only load the server runner for OCR.
   const { RustOcrError, recognizeRustOcr } = await import("./rust-ocr").catch(() => {
     throw new PdfExtractionError("pdfOcrUnavailable", "OCR unavailable.");
   });
   try {
-    return (await recognizeRustOcr(file)).map(({ text }) => ({ text }));
+    const pages = (await recognizeRustOcr(file)).map(({ text }) => ({ text }));
+    return { pages, source: "rust" };
   } catch (error) {
     if (error instanceof RustOcrError) {
       if (error.code === "ocrUnavailable")
@@ -330,6 +339,31 @@ async function getRustPages(file: File): Promise<PdfPageDetails[]> {
     }
     throw new PdfExtractionError("pdfOcrFailed", "OCR failed.");
   }
+}
+
+async function getPdfPagesForRustImport(file: File, bytes: Uint8Array): Promise<ExtractedPages> {
+  try {
+    const pages = await extractVisiblePdfPages(bytes);
+    if (pages) {
+      const groups = groupRustInvoicePages(pages.map(({ text }) => text));
+      if (
+        groups.length &&
+        groups.every(({ text }) => {
+          const { parsed, contour, parserVersion } = detectAndParseDocument(text);
+          return !needsInvoiceReview(
+            parsed,
+            parserVersion.startsWith("invoice-ua")
+              ? { lineVatAvailable: false }
+              : { baseAmountIsSubtotal: contour === "UA" },
+          );
+        })
+      )
+        return { pages, source: "text" };
+    }
+  } catch {
+    // A text layer can be incomplete or unsuitable for reconstructing the table.
+  }
+  return getRustPages(file);
 }
 
 export const preparePdfInvoices = async (
@@ -347,17 +381,24 @@ export async function prepareInvoiceFiles(
 ): Promise<PreparedInvoiceFile[] | null> {
   const format = getOcrFileFormat(new Uint8Array(await file.slice(0, 1024).arrayBuffer()));
   if (!format) return null;
+  if (!invoiceOcrEnabled) {
+    if (format !== "pdf") throw textPdfRequired();
+    return preparePdf(file, new Uint8Array(await file.arrayBuffer()), "text", sourcePages);
+  }
   const engine = format === "pdf" ? pdfOcrEngine() : "rust";
   if (engine === "rust" && file.size > ocrPreviewMaxBytes)
     throw new PdfExtractionError("pdfReadFailed", "Could not read the invoice file.");
   if (format !== "pdf" && sourcePages && sourcePages.join(",") !== "1") throw invalidPages();
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (format === "pdf") return preparePdf(file, bytes, engine, sourcePages);
-  const details = await getCachedPages(bytes, "rust", () => getRustPages(file));
-  return [{ file, extractedText: details[0].text, ocrEngine: "rust", reviewRequired: true }];
+  const { pages } = await getCachedPages(bytes, "rust", () => getRustPages(file));
+  return [{ file, extractedText: pages[0].text, ocrEngine: "rust", reviewRequired: true }];
 }
 
-function pdfOcrEngine(): OcrEngine {
+const textPdfRequired = () =>
+  new PdfExtractionError("pdfHasNoTextLayer", "A PDF with a readable text layer is required.");
+
+function pdfOcrEngine(): "rust" | "legacy" {
   const { LOADER_PDF_OCR, LOADER_OCR_BINARY, LOADER_OCR_MODELS_DIR, LOADER_OCR_ORT_LIBRARY } =
     process.env;
   if (LOADER_PDF_OCR === "legacy") return "legacy";
@@ -372,15 +413,20 @@ function pdfOcrEngine(): OcrEngine {
 async function preparePdf(
   file: File,
   bytes: Uint8Array,
-  ocrEngine: OcrEngine,
+  ocrEngine: ExtractionSource,
   sourcePages?: number[],
 ): Promise<PreparedInvoiceFile[]> {
-  const details = await getCachedPages(bytes, ocrEngine, () =>
-    ocrEngine === "rust" ? getRustPages(file) : extractPdfPageDetails(bytes),
-  );
+  const { pages: details, source } = await getCachedPages(bytes, ocrEngine, async () => {
+    if (ocrEngine === "rust") return getPdfPagesForRustImport(file, bytes);
+    if (ocrEngine === "legacy")
+      return { pages: await extractPdfPageDetails(bytes), source: "legacy" };
+    const pages = await extractVisiblePdfPages(bytes);
+    if (!pages) throw textPdfRequired();
+    return { pages, source: "text" };
+  });
   const pages = details.map((page) => page.text);
   let groups =
-    ocrEngine === "rust" ? groupRustInvoicePages(pages) : groupInvoicePages(pages, details);
+    ocrEngine === "legacy" ? groupInvoicePages(pages, details) : groupRustInvoicePages(pages);
   if (sourcePages) {
     groups = groups.filter((group) => group.pageNumbers.join(",") === sourcePages.join(","));
     if (groups.length !== 1) throw invalidPages();
@@ -390,14 +436,14 @@ async function preparePdf(
       {
         file,
         extractedText: groups[0].text,
-        ocrEngine,
-        ...(ocrEngine === "rust" || groups[0].reviewRequired ? { reviewRequired: true } : {}),
+        ocrEngine: source,
+        ...(source === "rust" || groups[0].reviewRequired ? { reviewRequired: true } : {}),
       },
     ];
   }
   try {
     const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
-    if (ocrEngine === "rust" && pdf.getPageCount() !== pages.length)
+    if (ocrEngine !== "legacy" && pdf.getPageCount() !== pages.length)
       throw new PdfExtractionError("pdfReadFailed", "Invalid invoice pages");
     const prepared: PreparedInvoiceFile[] = [];
     for (const group of groups) {
@@ -411,9 +457,9 @@ async function preparePdf(
       prepared.push({
         file: new File([new Uint8Array(await document.save())], name, { type: "application/pdf" }),
         extractedText: group.text,
-        ocrEngine,
+        ocrEngine: source,
         sourcePages: group.pageNumbers,
-        ...(ocrEngine === "rust" || group.reviewRequired ? { reviewRequired: true } : {}),
+        ...(source === "rust" || group.reviewRequired ? { reviewRequired: true } : {}),
       });
     }
     return prepared;

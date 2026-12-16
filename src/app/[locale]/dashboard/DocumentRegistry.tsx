@@ -8,6 +8,8 @@ import {
   LoaderCircle,
   Minus,
   Plus,
+  ScanText,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Fragment, useDeferredValue, useState, useTransition } from "react";
@@ -18,6 +20,13 @@ import { MappingStatusIcon } from "@/components/documents/mapping-status-icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -49,6 +58,7 @@ type RegistryDocumentRow = {
   currency: string;
   mappingStatus: MappingStatusKey;
   reviewRequired: boolean;
+  partySelectionRequired: boolean;
   lineItemsCount: number;
   hasTaxInvoice: boolean;
   versionHistory: Array<{
@@ -82,6 +92,8 @@ const mappingStatusKeys = [
   "partiallyMatched",
   "fullyMatched",
 ] as const satisfies readonly MappingStatusKey[];
+
+const mobileFieldLabelClassName = "muted mb-0.5 block text-xs font-medium min-[901px]:hidden";
 
 type DocumentRegistryProps = {
   locale: AppLocale;
@@ -187,7 +199,7 @@ function DocumentTypeFilter({
       <PopoverTrigger asChild>
         <Button
           aria-label={label}
-          className="h-9 w-full min-w-0 justify-between rounded-xl px-3 text-xs"
+          className="h-9 w-full min-w-0 justify-between rounded-xl px-3 text-xs max-[901px]:min-h-11"
           size="xs"
           type="button"
           variant="outline"
@@ -201,7 +213,7 @@ function DocumentTypeFilter({
       <PopoverContent className="w-[17rem] max-w-[calc(100vw-2rem)] p-1.5">
         <div className="grid">
           <Button
-            className="justify-start px-3 text-xs"
+            className="justify-start px-3 text-xs max-[901px]:min-h-11"
             onClick={() => {
               onChange(null);
               setOpen(false);
@@ -215,7 +227,7 @@ function DocumentTypeFilter({
           {documentTypes.map((documentType) => (
             <Button
               key={documentType.id}
-              className="justify-start px-3 text-xs"
+              className="justify-start px-3 text-xs max-[901px]:min-h-11"
               onClick={() => {
                 onChange(documentType.id);
                 setOpen(false);
@@ -253,7 +265,7 @@ function PartyNameFilter({
       <PopoverTrigger asChild>
         <Button
           aria-label={label}
-          className="h-9 w-full min-w-0 justify-between rounded-xl px-3 text-xs"
+          className="h-9 w-full min-w-0 justify-between rounded-xl px-3 text-xs max-[901px]:min-h-11"
           size="xs"
           type="button"
           variant="outline"
@@ -265,7 +277,7 @@ function PartyNameFilter({
       <PopoverContent className="w-[17rem] max-w-[calc(100vw-2rem)] p-1.5">
         <div className="grid max-h-72 overflow-y-auto">
           <Button
-            className="justify-start px-3 text-xs"
+            className="justify-start px-3 text-xs max-[901px]:min-h-11"
             onClick={() => {
               onChange(null);
               setOpen(false);
@@ -359,7 +371,7 @@ function RegistrySearchInput({
   return (
     <Input
       aria-label={label}
-      className="h-9 min-w-0 rounded-xl px-3 py-2 text-xs"
+      className="h-9 min-w-0 rounded-xl px-3 py-2 max-[901px]:min-h-11 max-[901px]:text-base min-[901px]:text-xs"
       onChange={(event) => onChange(event.target.value)}
       placeholder={placeholder}
       type="search"
@@ -388,7 +400,7 @@ function DocumentDateRangeFilter({
       <PopoverTrigger asChild>
         <Button
           aria-label={labels.title}
-          className="h-9 shrink-0 rounded-xl"
+          className="h-9 shrink-0 rounded-xl max-[901px]:size-11"
           size="icon-sm"
           title={labels.title}
           type="button"
@@ -402,7 +414,7 @@ function DocumentDateRangeFilter({
         <label className="grid gap-1 text-xs">
           <span>{labels.from}</span>
           <Input
-            className="h-9 rounded-xl px-3 text-xs"
+            className="h-9 rounded-xl px-3 max-[901px]:min-h-11 max-[901px]:text-base min-[901px]:text-xs"
             max={to || undefined}
             onChange={(event) => onFromChange(event.target.value)}
             type="date"
@@ -412,7 +424,7 @@ function DocumentDateRangeFilter({
         <label className="grid gap-1 text-xs">
           <span>{labels.to}</span>
           <Input
-            className="h-9 rounded-xl px-3 text-xs"
+            className="h-9 rounded-xl px-3 max-[901px]:min-h-11 max-[901px]:text-base min-[901px]:text-xs"
             min={from || undefined}
             onChange={(event) => onToChange(event.target.value)}
             type="date"
@@ -442,31 +454,53 @@ function StatusFilter({
   label,
   mappingStatusLabels,
   onChange,
+  onReviewChange,
   placeholder,
+  reviewOnly,
   value,
 }: {
   label: string;
   mappingStatusLabels: Record<MappingStatusKey, string>;
   onChange: (value: MappingStatusKey | null) => void;
+  onReviewChange: (value: boolean) => void;
   placeholder: string;
+  reviewOnly: boolean;
   value: MappingStatusKey | null;
 }) {
+  const review = useTranslations("DocumentReview");
   const [open, setOpen] = useState(false);
+  const selectedStatus = value ? mappingStatusLabels[value] : null;
+  const reviewLabel = review("reviewStatus");
+  const filterActive = value !== null || reviewOnly;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
+          aria-description={
+            [selectedStatus, reviewOnly ? reviewLabel : null].filter(Boolean).join(" · ") ||
+            undefined
+          }
           aria-label={label}
-          className="h-9 w-full min-w-0 justify-between rounded-xl px-3 text-xs"
+          className="h-9 w-full min-w-0 justify-between rounded-xl px-3 text-xs max-[901px]:min-h-11"
           size="xs"
           type="button"
           variant="outline"
         >
           <span className="flex min-w-0 items-center gap-2 truncate">
-            {value ? <MappingStatusIcon label={mappingStatusLabels[value]} status={value} /> : null}
-            <span className={value ? "truncate" : "muted truncate"}>
-              {value ? mappingStatusLabels[value] : placeholder}
+            {reviewOnly ? (
+              <ScanText
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-[color:var(--accent-strong)]"
+              />
+            ) : null}
+            {value ? (
+              <span aria-hidden="true" className="inline-flex shrink-0">
+                <MappingStatusIcon label={mappingStatusLabels[value]} status={value} />
+              </span>
+            ) : null}
+            <span className={filterActive ? "truncate" : "muted truncate"}>
+              {selectedStatus ?? (reviewOnly ? review("needsReview") : placeholder)}
             </span>
           </span>
           <ChevronDown aria-hidden="true" className="size-3.5" />
@@ -475,9 +509,10 @@ function StatusFilter({
       <PopoverContent className="w-[17rem] max-w-[calc(100vw-2rem)] p-1.5">
         <div className="grid">
           <Button
-            className="justify-start px-3 text-xs"
+            className="justify-start px-3 text-xs max-[901px]:min-h-11"
             onClick={() => {
               onChange(null);
+              onReviewChange(false);
               setOpen(false);
             }}
             size="sm"
@@ -489,7 +524,7 @@ function StatusFilter({
           {mappingStatusKeys.map((status) => (
             <Button
               key={status}
-              className="justify-start px-3 text-xs"
+              className="justify-start px-3 text-xs max-[901px]:min-h-11"
               onClick={() => {
                 onChange(status);
                 setOpen(false);
@@ -498,10 +533,21 @@ function StatusFilter({
               type="button"
               variant="ghost"
             >
-              <MappingStatusIcon label={mappingStatusLabels[status]} status={status} />
+              <span aria-hidden="true" className="inline-flex shrink-0">
+                <MappingStatusIcon label={mappingStatusLabels[status]} status={status} />
+              </span>
               {mappingStatusLabels[status]}
             </Button>
           ))}
+          <label className="mt-1 flex cursor-pointer items-center gap-2 border-t border-[color:var(--line)] px-3 pt-2 pb-1 text-xs font-medium max-[901px]:min-h-11">
+            <input
+              checked={reviewOnly}
+              className="size-3.5 shrink-0 accent-[color:var(--accent-strong)]"
+              onChange={(event) => onReviewChange(event.target.checked)}
+              type="checkbox"
+            />
+            {reviewLabel}
+          </label>
         </div>
       </PopoverContent>
     </Popover>
@@ -514,6 +560,7 @@ function RegistryDocumentTableRow({
   locale,
   pendingLabel,
   mappingStatusLabels,
+  tableLabels,
   versionHistoryLabels,
 }: {
   canDeleteDocuments: boolean;
@@ -521,6 +568,7 @@ function RegistryDocumentTableRow({
   locale: AppLocale;
   pendingLabel: string;
   mappingStatusLabels: Record<MappingStatusKey, string>;
+  tableLabels: DocumentRegistryProps["tableLabels"];
   versionHistoryLabels: DocumentRegistryProps["versionHistoryLabels"];
 }) {
   const review = useTranslations("DocumentReview");
@@ -529,9 +577,10 @@ function RegistryDocumentTableRow({
   const [isVersionSelectionPending, startVersionSelectionTransition] = useTransition();
   const [versionSelectionError, setVersionSelectionError] = useState<string | null>(null);
   const href = `/dashboard/documents/${document.id}`;
-  const rowCellClassName = "transition-colors group-hover:bg-[rgba(177,74,47,0.08)]";
+  const rowCellClassName =
+    "min-w-0 px-0 py-0 min-[901px]:table-cell min-[901px]:px-4 min-[901px]:py-[14px] min-[901px]:transition-colors min-[901px]:group-hover:bg-[rgba(177,74,47,0.08)]";
   const rowLinkClassName =
-    "block -mx-2 -my-[14px] px-2 py-[14px] min-[1400px]:-mx-4 min-[1400px]:px-4 focus-visible:bg-[rgba(177,74,47,0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent)] focus-visible:ring-inset";
+    "block [overflow-wrap:anywhere] min-[901px]:-mx-2 min-[901px]:-my-[14px] min-[901px]:px-2 min-[901px]:py-[14px] min-[1400px]:-mx-4 min-[1400px]:px-4 focus-visible:bg-[rgba(177,74,47,0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--accent)] focus-visible:ring-inset";
   const hasVersionHistory = document.versionHistory.length > 1;
 
   const selectVersion = (documentId: number) => {
@@ -554,18 +603,23 @@ function RegistryDocumentTableRow({
 
   return (
     <Fragment>
-      <TableRow className="group">
-        <TableCell className={rowCellClassName}>
+      <TableRow className="group grid min-w-0 grid-cols-2 gap-x-3 gap-y-3 p-3 text-sm min-[901px]:table-row min-[901px]:p-0 min-[901px]:text-base">
+        <TableCell className={cn(rowCellClassName, "col-span-2 block")}>
           <div className="flex items-start gap-1">
             <Link className={`${rowLinkClassName} min-w-0 flex-1`} href={href} locale={locale}>
               <strong>{document.label}</strong>
-              <div className="muted">{document.supplierTaxId ?? pendingLabel}</div>
+              <span className="muted mt-1 block text-xs min-[901px]:hidden">
+                {document.documentTypeName}
+              </span>
+              {document.supplierTaxId ? (
+                <span className="muted block max-[901px]:text-xs">{document.supplierTaxId}</span>
+              ) : null}
             </Link>
             {hasVersionHistory ? (
               <Button
                 aria-expanded={isVersionHistoryOpen}
                 aria-label={versionHistoryLabels.toggle}
-                className="mt-1 shrink-0"
+                className="shrink-0 max-[901px]:size-11 min-[901px]:mt-1"
                 onClick={() => setIsVersionHistoryOpen((open) => !open)}
                 size="icon-xs"
                 type="button"
@@ -576,52 +630,96 @@ function RegistryDocumentTableRow({
             ) : null}
           </div>
         </TableCell>
-        <TableCell className={rowCellClassName}>
+        <TableCell className={cn(rowCellClassName, "hidden min-[901px]:table-cell")}>
           <Link className={rowLinkClassName} href={href} locale={locale}>
             {document.documentTypeName}
           </Link>
         </TableCell>
-        <TableCell className={rowCellClassName}>
-          <Link className={rowLinkClassName} href={href} locale={locale}>
-            {document.supplierName ?? pendingLabel}
+        <TableCell className={cn(rowCellClassName, "block")}>
+          <span className={mobileFieldLabelClassName}>{tableLabels.supplier}</span>
+          <Link
+            className={rowLinkClassName}
+            href={
+              document.partySelectionRequired && !document.supplierName ? `${href}/review` : href
+            }
+            locale={locale}
+          >
+            {document.supplierName ??
+              (document.partySelectionRequired ? review("chooseSupplier") : pendingLabel)}
           </Link>
         </TableCell>
-        <TableCell className={rowCellClassName}>
-          <Link className={rowLinkClassName} href={href} locale={locale}>
-            {document.recipientName ?? pendingLabel}
+        <TableCell className={cn(rowCellClassName, "block")}>
+          <span className={mobileFieldLabelClassName}>{tableLabels.recipient}</span>
+          <Link
+            className={rowLinkClassName}
+            href={
+              document.partySelectionRequired && !document.recipientName ? `${href}/review` : href
+            }
+            locale={locale}
+          >
+            {document.recipientName ??
+              (document.partySelectionRequired ? review("chooseRecipient") : pendingLabel)}
           </Link>
         </TableCell>
-        <TableCell className={rowCellClassName}>
-          <Link className={rowLinkClassName} href={href} locale={locale}>
+        <TableCell className={cn(rowCellClassName, "block")}>
+          <span className={mobileFieldLabelClassName}>{tableLabels.amount}</span>
+          <Link
+            className={cn(rowLinkClassName, "max-[901px]:font-semibold max-[901px]:tabular-nums")}
+            href={href}
+            locale={locale}
+          >
             {document.totalAmount ?? pendingLabel}
           </Link>
         </TableCell>
-        <TableCell className={rowCellClassName}>
-          <MappingStatusIcon
-            label={mappingStatusLabels[document.mappingStatus]}
-            status={document.mappingStatus}
-          />
+        <TableCell className={cn(rowCellClassName, "block")}>
+          <span className={mobileFieldLabelClassName}>{tableLabels.status}</span>
+          <div className="flex items-center gap-1.5">
+            <MappingStatusIcon
+              className="shrink-0"
+              label={mappingStatusLabels[document.mappingStatus]}
+              status={document.mappingStatus}
+            />
+            <span aria-hidden="true" className="min-[901px]:hidden">
+              {mappingStatusLabels[document.mappingStatus]}
+            </span>
+          </div>
           {document.reviewRequired ? (
             <Link
               href={`/dashboard/documents/${document.id}/review`}
               locale={locale}
-              className="mt-2 block text-xs font-semibold text-[color:var(--accent-strong)] underline underline-offset-4"
+              className="mt-1 block text-xs font-semibold text-[color:var(--accent-strong)] underline underline-offset-4 min-[901px]:mt-2"
             >
-              {review("reviewStatus")}
+              {review(document.partySelectionRequired ? "partyReviewStatus" : "reviewStatus")}
             </Link>
           ) : null}
         </TableCell>
-        <TableCell className={rowCellClassName}>{document.lineItemsCount}</TableCell>
-        <TableCell className={rowCellClassName}>{document.hasTaxInvoice ? "✓" : "—"}</TableCell>
-        <TableCell className={cn(rowCellClassName)} data-row-action>
+        <TableCell className={cn(rowCellClassName, "block")}>
+          <span className={mobileFieldLabelClassName}>{tableLabels.rows}</span>
+          {document.lineItemsCount}
+        </TableCell>
+        <TableCell className={cn(rowCellClassName, "block")}>
+          <span className={mobileFieldLabelClassName}>{tableLabels.taxInvoice}</span>
+          {document.hasTaxInvoice ? "✓" : "—"}
+        </TableCell>
+        <TableCell
+          className={cn(
+            rowCellClassName,
+            "col-span-2 justify-end max-[901px]:[&_[data-slot=button]]:h-11",
+            canDeleteDocuments ? "flex" : "hidden",
+          )}
+          data-row-action
+        >
           {canDeleteDocuments ? (
             <DeleteDocumentButton documentId={document.id} locale={locale} />
           ) : null}
         </TableCell>
       </TableRow>
       {hasVersionHistory && isVersionHistoryOpen ? (
-        <TableRow className="bg-[color:var(--panel-strong)]">
-          <TableCell colSpan={9}>
+        <TableRow className="block bg-[color:var(--panel-strong)] min-[901px]:table-row">
+          <TableCell
+            className="block min-w-0 px-3 min-[901px]:table-cell min-[901px]:px-4"
+            colSpan={9}
+          >
             <div className="grid gap-3 p-1">
               <strong className="text-sm">{versionHistoryLabels.title}</strong>
               <div className="grid gap-2 lg:grid-cols-2">
@@ -630,30 +728,33 @@ function RegistryDocumentTableRow({
                     className="grid gap-1 rounded-xl border border-[color:var(--line)] bg-[color:var(--panel)] p-3 text-sm"
                     key={version.id}
                   >
-                    <div className="flex items-center justify-between gap-3">
-                      <strong className="truncate">{version.sourceFileName}</strong>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <strong className="min-w-0 [overflow-wrap:anywhere]">
+                        {version.sourceFileName}
+                      </strong>
                       {version.isCurrent ? (
                         <span className="shrink-0 text-xs font-semibold text-[color:var(--success)]">
                           {versionHistoryLabels.current}
                         </span>
                       ) : null}
                     </div>
-                    <span className="muted">
+                    <span className="muted [overflow-wrap:anywhere]">
                       {versionHistoryLabels.number.replace("{value}", version.documentNumber)}
                     </span>
                     <span className="muted">
                       {versionHistoryLabels.date.replace("{value}", version.documentDate)}
                     </span>
-                    <span className="muted">
+                    <span className="muted [overflow-wrap:anywhere]">
                       {versionHistoryLabels.supplier.replace("{value}", version.supplierName)}
                     </span>
-                    <span className="muted">
+                    <span className="muted [overflow-wrap:anywhere]">
                       {versionHistoryLabels.recipient.replace("{value}", version.recipientName)}
                     </span>
                     <span className="font-semibold tabular-nums">{version.totalAmount}</span>
                     {!version.isCurrent ? (
-                      <div className="flex flex-wrap gap-2 pt-1">
+                      <div className="flex flex-wrap gap-2 pt-1 max-[901px]:[&_[data-slot=button]]:min-h-11">
                         <Button
+                          className="max-[901px]:h-auto max-[901px]:min-h-11 max-[901px]:whitespace-normal"
                           disabled={isVersionSelectionPending}
                           onClick={() => selectVersion(version.id)}
                           size="sm"
@@ -674,7 +775,9 @@ function RegistryDocumentTableRow({
                 ))}
               </div>
               {versionSelectionError ? (
-                <p className="text-sm text-[color:var(--destructive)]">{versionSelectionError}</p>
+                <p className="text-sm text-[color:var(--destructive)]" role="alert">
+                  {versionSelectionError}
+                </p>
               ) : null}
             </div>
           </TableCell>
@@ -695,22 +798,25 @@ function RegistrySectionRow({
 }) {
   if (total) {
     return (
-      <TableRow className="bg-[color:var(--panel-strong)]">
-        <TableCell className="py-3 text-xs font-semibold tracking-[0.08em] uppercase" colSpan={4}>
+      <TableRow className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start bg-[color:var(--panel-strong)] min-[901px]:table-row">
+        <TableCell
+          className="block px-3 py-3 text-xs font-semibold tracking-[0.08em] uppercase min-[901px]:table-cell min-[901px]:px-4"
+          colSpan={4}
+        >
           {title}
         </TableCell>
-        <TableCell className="whitespace-nowrap py-3 text-sm font-semibold normal-case tracking-normal tabular-nums">
+        <TableCell className="block min-w-0 px-3 py-3 text-right text-xs font-semibold normal-case tracking-normal tabular-nums [overflow-wrap:anywhere] min-[901px]:table-cell min-[901px]:px-4 min-[901px]:text-left min-[901px]:text-sm min-[901px]:whitespace-nowrap">
           {total}
         </TableCell>
-        <TableCell colSpan={colSpan - 5} />
+        <TableCell className="hidden min-[901px]:table-cell" colSpan={colSpan - 5} />
       </TableRow>
     );
   }
 
   return (
-    <TableRow className="bg-[color:var(--panel-strong)]">
+    <TableRow className="block bg-[color:var(--panel-strong)] min-[901px]:table-row">
       <TableCell
-        className="py-3 text-xs font-semibold tracking-[0.08em] uppercase"
+        className="block px-3 py-3 text-xs font-semibold tracking-[0.08em] uppercase min-[901px]:table-cell min-[901px]:px-4"
         colSpan={colSpan}
       >
         {title}
@@ -749,7 +855,8 @@ export function DocumentRegistry({
   actionableDocuments,
   completedGroups,
 }: DocumentRegistryProps) {
-  const review = useTranslations("DocumentReview");
+  const dashboard = useTranslations("Dashboard");
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [reviewOnly, setReviewOnly] = useState(false);
   const [openMonthKey, setOpenMonthKey] = useState<string | null>(null);
   const [searchQueries, setSearchQueries] = useState<SearchQueries>({
@@ -838,6 +945,26 @@ export function DocumentRegistry({
     recipientFilter !== null ||
     Boolean(documentDateFrom || documentDateTo) ||
     Object.values(searchQueries).some((query) => Boolean(query.trim()));
+  const hasAdditionalFilters = Boolean(
+    reviewOnly ||
+      statusFilter ||
+      typeFilter ||
+      supplierFilter ||
+      recipientFilter ||
+      searchQueries.amount.trim() ||
+      searchQueries.rows.trim() ||
+      sortKey,
+  );
+  const sortOptions = [
+    { key: "label", label: tableLabels.document },
+    { key: "supplierName", label: tableLabels.supplier },
+    { key: "recipientName", label: tableLabels.recipient },
+    { key: "totalAmountValue", label: tableLabels.amount },
+  ] as const satisfies readonly { key: SortKey; label: string }[];
+  const mobileFilterCellClassName = cn(
+    "min-w-0 p-0 normal-case tracking-normal min-[901px]:table-cell min-[901px]:p-2",
+    mobileFiltersOpen ? "block" : "hidden",
+  );
 
   const handleSearchChange = (key: SearchKey, value: string) => {
     setSearchQueries((queries) => ({ ...queries, [key]: value }));
@@ -854,21 +981,11 @@ export function DocumentRegistry({
   };
 
   return (
-    <div className="grid gap-3">
-      <div className="flex justify-end">
-        <Button
-          type="button"
-          variant={reviewOnly ? "default" : "outline"}
-          aria-pressed={reviewOnly}
-          onClick={() => setReviewOnly((value) => !value)}
-        >
-          {review("onlyNeedsReview")}
-        </Button>
-      </div>
+    <div className="grid min-w-0">
       <TableShell>
-        <Table className="registry-table">
-          <TableHeader>
-            <TableRow>
+        <Table className="registry-table block min-[901px]:table">
+          <TableHeader className="block min-[901px]:table-header-group">
+            <TableRow className="hidden min-[901px]:table-row">
               <SortableTableHead
                 onSort={handleSort}
                 sortDirection={sortKey === "label" ? sortDirection : null}
@@ -911,8 +1028,8 @@ export function DocumentRegistry({
               <TableHead>{tableLabels.taxInvoice}</TableHead>
               <TableHead>{tableLabels.actions}</TableHead>
             </TableRow>
-            <TableRow className="bg-[color:var(--panel-strong)]">
-              <TableHead className="p-2 normal-case tracking-normal">
+            <TableRow className="grid grid-cols-2 gap-2 bg-[color:var(--panel-strong)] p-3 min-[901px]:table-row min-[901px]:p-0">
+              <TableHead className="col-span-2 block min-w-0 p-0 normal-case tracking-normal min-[901px]:table-cell min-[901px]:p-2">
                 <div className="flex items-center gap-1">
                   <RegistrySearchInput
                     label={searchLabels.document}
@@ -929,7 +1046,33 @@ export function DocumentRegistry({
                   />
                 </div>
               </TableHead>
-              <TableHead className="p-2 normal-case tracking-normal">
+              <TableHead className="col-span-2 block p-0 normal-case tracking-normal min-[901px]:hidden">
+                <Button
+                  aria-expanded={mobileFiltersOpen}
+                  className="min-h-11 w-full justify-between rounded-xl"
+                  onClick={() => setMobileFiltersOpen((shown) => !shown)}
+                  size="sm"
+                  type="button"
+                  variant={hasAdditionalFilters ? "secondary" : "outline"}
+                >
+                  <span className="flex items-center gap-2">
+                    <SlidersHorizontal aria-hidden="true" className="size-4" />
+                    {dashboard("registryFilters")}
+                    {hasAdditionalFilters ? (
+                      <span
+                        aria-hidden="true"
+                        className="size-1.5 rounded-full bg-[color:var(--accent)]"
+                      />
+                    ) : null}
+                  </span>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={cn("size-4", mobileFiltersOpen && "rotate-180")}
+                  />
+                </Button>
+              </TableHead>
+              <TableHead className={mobileFilterCellClassName}>
+                <span className={mobileFieldLabelClassName}>{tableLabels.type}</span>
                 <DocumentTypeFilter
                   documentTypes={documentTypes}
                   label={typeFilterLabel}
@@ -938,7 +1081,8 @@ export function DocumentRegistry({
                   value={typeFilter}
                 />
               </TableHead>
-              <TableHead className="p-2 normal-case tracking-normal">
+              <TableHead className={mobileFilterCellClassName}>
+                <span className={mobileFieldLabelClassName}>{tableLabels.supplier}</span>
                 <PartyNameFilter
                   label={searchLabels.supplier}
                   names={supplierNames}
@@ -947,7 +1091,8 @@ export function DocumentRegistry({
                   value={supplierFilter}
                 />
               </TableHead>
-              <TableHead className="p-2 normal-case tracking-normal">
+              <TableHead className={mobileFilterCellClassName}>
+                <span className={mobileFieldLabelClassName}>{tableLabels.recipient}</span>
                 <PartyNameFilter
                   label={searchLabels.recipient}
                   names={recipientNames}
@@ -956,7 +1101,8 @@ export function DocumentRegistry({
                   value={recipientFilter}
                 />
               </TableHead>
-              <TableHead className="p-2 normal-case tracking-normal">
+              <TableHead className={mobileFilterCellClassName}>
+                <span className={mobileFieldLabelClassName}>{tableLabels.amount}</span>
                 <RegistrySearchInput
                   label={searchLabels.amount}
                   onChange={(value) => handleSearchChange("amount", value)}
@@ -964,16 +1110,20 @@ export function DocumentRegistry({
                   value={searchQueries.amount}
                 />
               </TableHead>
-              <TableHead className="p-2 normal-case tracking-normal">
+              <TableHead className={mobileFilterCellClassName}>
+                <span className={mobileFieldLabelClassName}>{tableLabels.status}</span>
                 <StatusFilter
                   label={statusFilterLabel}
                   mappingStatusLabels={mappingStatusLabels}
                   onChange={setStatusFilter}
+                  onReviewChange={setReviewOnly}
                   placeholder={statusFilterPlaceholder}
+                  reviewOnly={reviewOnly}
                   value={statusFilter}
                 />
               </TableHead>
-              <TableHead className="p-2 normal-case tracking-normal">
+              <TableHead className={mobileFilterCellClassName}>
+                <span className={mobileFieldLabelClassName}>{tableLabels.rows}</span>
                 <RegistrySearchInput
                   label={searchLabels.rows}
                   onChange={(value) => handleSearchChange("rows", value)}
@@ -981,14 +1131,57 @@ export function DocumentRegistry({
                   value={searchQueries.rows}
                 />
               </TableHead>
-              <TableHead aria-hidden="true" className="p-2" />
-              <TableHead aria-hidden="true" className="p-2" />
+              {mobileFiltersOpen ? (
+                <TableHead className="col-span-2 block p-0 normal-case tracking-normal min-[901px]:hidden">
+                  <div className="flex items-center gap-2">
+                    <Select
+                      onValueChange={(value) => {
+                        setSortKey(sortOptions.find((option) => option.key === value)?.key ?? null);
+                        setSortDirection("ascending");
+                      }}
+                      value={sortKey ?? ""}
+                    >
+                      <SelectTrigger
+                        aria-label={dashboard("registrySortBy")}
+                        className="h-11 min-w-0 rounded-xl px-3 text-xs"
+                      >
+                        <SelectValue placeholder={dashboard("registrySortBy")} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {sortOptions.map((option) => (
+                          <SelectItem key={option.key} value={option.key}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {sortKey ? (
+                      <Button
+                        aria-label={
+                          sortDirection === "ascending"
+                            ? sortLabels.descending
+                            : sortLabels.ascending
+                        }
+                        className="size-11 shrink-0 rounded-xl"
+                        onClick={() => handleSort(sortKey)}
+                        size="icon"
+                        type="button"
+                        variant="outline"
+                      >
+                        <SortDirectionArrow direction={sortDirection} />
+                      </Button>
+                    ) : null}
+                  </div>
+                </TableHead>
+              ) : null}
+              <TableHead aria-hidden="true" className="hidden p-2 min-[901px]:table-cell" />
+              <TableHead aria-hidden="true" className="hidden p-2 min-[901px]:table-cell" />
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody className="block min-[901px]:table-row-group">
             {!hasDocuments ? (
-              <TableRow>
-                <TableCell className="muted" colSpan={9}>
+              <TableRow className="block min-[901px]:table-row">
+                <TableCell className="muted block min-[901px]:table-cell" colSpan={9}>
                   {hasActiveSearch ? emptySearchLabel : emptyRegistryLabel}
                 </TableCell>
               </TableRow>
@@ -1009,6 +1202,7 @@ export function DocumentRegistry({
                         locale={locale}
                         mappingStatusLabels={mappingStatusLabels}
                         pendingLabel={pendingLabel}
+                        tableLabels={tableLabels}
                         versionHistoryLabels={versionHistoryLabels}
                       />
                     ))}
@@ -1024,12 +1218,15 @@ export function DocumentRegistry({
 
                       return (
                         <Fragment key={group.key}>
-                          <TableRow className="bg-[color:var(--panel)]">
-                            <TableCell className="p-0" colSpan={4}>
+                          <TableRow className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] items-center bg-[color:var(--panel)] min-[901px]:table-row">
+                            <TableCell
+                              className="block min-w-0 p-0 min-[901px]:table-cell"
+                              colSpan={4}
+                            >
                               <div className="flex h-full items-stretch">
                                 <Button
                                   aria-expanded={isOpen}
-                                  className="h-auto min-w-0 flex-1 justify-between rounded-none px-4 py-3 text-left text-sm font-semibold tracking-[0.06em] uppercase"
+                                  className="h-auto min-h-11 min-w-0 flex-1 justify-between rounded-none px-3 py-3 text-left text-xs font-semibold tracking-[0.06em] whitespace-normal uppercase min-[901px]:min-h-0 min-[901px]:px-4 min-[901px]:text-sm"
                                   onClick={() =>
                                     setOpenMonthKey((currentKey) =>
                                       currentKey === group.key ? null : group.key,
@@ -1039,7 +1236,7 @@ export function DocumentRegistry({
                                   variant="ghost"
                                 >
                                   <span>{group.title}</span>
-                                  <span className="ml-auto inline-flex items-center gap-3">
+                                  <span className="ml-auto inline-flex shrink-0 items-center gap-2 sm:gap-3">
                                     <span className="text-xs font-medium text-[color:var(--ink-soft)] normal-case tracking-normal">
                                       {group.count}
                                     </span>
@@ -1052,15 +1249,21 @@ export function DocumentRegistry({
                                 </Button>
                               </div>
                             </TableCell>
-                            <TableCell className="whitespace-nowrap py-3 text-sm font-semibold tabular-nums">
+                            <TableCell className="block min-w-0 px-3 py-3 text-right text-xs font-semibold tabular-nums [overflow-wrap:anywhere] min-[901px]:table-cell min-[901px]:px-4 min-[901px]:text-left min-[901px]:text-sm min-[901px]:whitespace-nowrap">
                               {group.total.length > 0 ? group.total.join(" · ") : "—"}
                             </TableCell>
-                            <TableCell className="p-0" colSpan={4}>
+                            <TableCell
+                              className={cn(
+                                "col-span-2 p-0 min-[901px]:table-cell",
+                                reconciliationPath ? "block" : "hidden",
+                              )}
+                              colSpan={4}
+                            >
                               {reconciliationPath ? (
-                                <div className="flex h-full items-center justify-end p-1">
+                                <div className="flex h-full items-center justify-end px-3 pb-2 min-[901px]:p-1">
                                   <Button
                                     asChild
-                                    className="h-auto shrink-0 gap-2 rounded-xl px-3 text-xs font-semibold tracking-[0.05em] uppercase"
+                                    className="h-auto min-h-11 min-w-0 gap-2 rounded-xl px-3 text-xs font-semibold tracking-[0.05em] whitespace-normal uppercase min-[901px]:min-h-0 min-[901px]:shrink-0 min-[901px]:whitespace-nowrap"
                                     size="sm"
                                     variant="outline"
                                   >
@@ -1082,6 +1285,7 @@ export function DocumentRegistry({
                                   locale={locale}
                                   mappingStatusLabels={mappingStatusLabels}
                                   pendingLabel={pendingLabel}
+                                  tableLabels={tableLabels}
                                   versionHistoryLabels={versionHistoryLabels}
                                 />
                               ))

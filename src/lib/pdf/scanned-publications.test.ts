@@ -51,6 +51,26 @@ describe("OCR edition matching", () => {
     );
   });
 
+  it("keeps a first issue unqualified at year-end even when the old issue is in receipts", async () => {
+    catalogue.findExternalIssuesForOcr.mockResolvedValue([
+      { editionId: 12, id: 101, number: "01-26" },
+    ]);
+
+    const result = await enrichScannedPublications(
+      {
+        ...invoice,
+        documentDate: "20.12.2026",
+        incompleteLineItems: [{ ...row, description: "Лучшие детские кроссворды №1" }],
+      },
+      "RU",
+    );
+
+    expect(result.incompleteLineItems[0].description).toBe("Лучшие детские кроссворды №1");
+    expect(catalogue.findExternalIssuesForOcr).toHaveBeenCalledWith([
+      { editionId: 12, number: "1" },
+    ]);
+  });
+
   it("leaves a dubious issue under review if no catalogue pair confirms the reading", async () => {
     catalogue.findExternalIssuesForOcr.mockResolvedValue([
       { editionId: 20, id: 125, number: "07-26" },

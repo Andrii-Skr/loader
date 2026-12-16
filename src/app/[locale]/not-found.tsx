@@ -19,14 +19,10 @@ export default async function LocalizedNotFound() {
   const href = session ? "/dashboard" : "/login";
 
   return (
-    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24 }}>
-      <div className="panel" style={{ borderRadius: 32, padding: 28, textAlign: "center" }}>
-        <h1 className="section-title" style={{ fontSize: "3rem", marginBottom: 16 }}>
-          404
-        </h1>
-        <p className="muted" style={{ marginTop: 0 }}>
-          {t("pageNotFound")}
-        </p>
+    <main className="grid min-h-dvh place-items-center px-3 py-6">
+      <div className="panel grid w-full max-w-sm justify-items-center gap-4 rounded-[24px] p-5 text-center sm:p-7">
+        <h1 className="font-[family-name:var(--font-display)] text-5xl tracking-[-0.04em]">404</h1>
+        <p className="muted">{t("pageNotFound")}</p>
         <Link className={buttonVariants()} href={href} locale={locale}>
           {session ? t("goToDashboard") : t("goToLogin")}
         </Link>

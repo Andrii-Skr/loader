@@ -38,17 +38,19 @@ export default async function NewUserPage({
   ]);
 
   return (
-    <div className="grid gap-6">
-      <Card className="overflow-hidden rounded-[34px]">
+    <div className="grid min-w-0 gap-4">
+      <Card className="overflow-hidden rounded-[24px] sm:rounded-[34px]">
         <div className="grid xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
-          <section className="grid min-w-0 content-between gap-10 border-b border-[color:var(--line)] bg-[rgba(177,74,47,0.07)] p-7 xl:border-r xl:border-b-0 xl:p-9">
-            <div className="grid min-w-0 gap-5">
+          <section className="grid min-w-0 content-between gap-4 border-b border-[color:var(--line)] bg-[rgba(177,74,47,0.07)] p-4 sm:gap-6 sm:p-7 xl:gap-10 xl:border-r xl:border-b-0 xl:p-9">
+            <div className="grid min-w-0 gap-3 sm:gap-5">
               <Badge className="w-fit">{t("eyebrow")}</Badge>
               <div className="grid min-w-0 gap-4">
-                <h1 className="m-0 max-w-full break-words font-[family-name:var(--font-display)] text-[clamp(2.25rem,4vw,4.25rem)] leading-[0.98] tracking-[-0.04em] hyphens-auto">
+                <h1 className="m-0 max-w-full break-words font-[family-name:var(--font-display)] text-[clamp(1.8rem,4vw,4.25rem)] leading-[1.05] tracking-[-0.04em] hyphens-auto">
                   {t("title")}
                 </h1>
-                <p className="muted m-0 max-w-lg break-words leading-7">{t("description")}</p>
+                <p className="muted m-0 max-w-lg break-words text-sm leading-6 sm:text-base sm:leading-7">
+                  {t("description")}
+                </p>
               </div>
             </div>
 
@@ -58,13 +60,13 @@ export default async function NewUserPage({
             </div>
           </section>
 
-          <section className="grid min-w-0 gap-6 p-7 xl:p-9">
+          <section className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-7 xl:p-9">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="min-w-0">
                 <strong className="text-lg">{t("formTitle")}</strong>
                 <p className="muted mt-1 mb-0 break-words text-sm">{t("formDescription")}</p>
               </div>
-              <Button asChild size="sm" variant="outline">
+              <Button asChild className="min-h-11 sm:min-h-9" size="sm" variant="outline">
                 <Link href="/dashboard" locale={locale}>
                   {common("backToCabinet")}
                 </Link>

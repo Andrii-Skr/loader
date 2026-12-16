@@ -2,11 +2,13 @@
 
 import { Check, ChevronsUpDown, LoaderCircle, X } from "lucide-react";
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useTransition } from "react";
+import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { matchesNormalizedComboboxSearch } from "@/components/ui/combobox-search";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 export type ComboboxOption = {
@@ -33,6 +35,7 @@ export function Combobox({
   contentClassName,
   placeholder,
   selectedOption,
+  status,
   normalizedClientFilter = false,
   widthClassName,
 }: {
@@ -46,6 +49,7 @@ export function Combobox({
   onSelect: (option: ComboboxOption | null) => void;
   placeholder: string;
   selectedOption: ComboboxOption | null;
+  status?: { label: string; icon: ReactNode };
   normalizedClientFilter?: boolean;
   widthClassName?: string;
 }) {
@@ -55,6 +59,7 @@ export function Combobox({
   const [isSearching, startSearchTransition] = useTransition();
   const searchRequestIdRef = useRef(0);
   const initialOptionsRef = useRef(initialOptions);
+  const searchOpen = open && !disabled;
 
   useEffect(() => {
     initialOptionsRef.current = initialOptions;
@@ -71,14 +76,14 @@ export function Combobox({
   });
 
   useEffect(() => {
-    if (!open || (!searchOnEmpty && query.trim().length === 0)) {
+    if (!searchOpen || (!searchOnEmpty && query.trim().length === 0)) {
       setOptions(initialOptions);
     }
-  }, [initialOptions, open, query, searchOnEmpty]);
+  }, [initialOptions, searchOpen, query, searchOnEmpty]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Effect Events change identity on every render and must not be dependencies.
   useEffect(() => {
-    if (!open) {
+    if (!searchOpen) {
       searchRequestIdRef.current += 1;
       setQuery("");
       setOptions(initialOptionsRef.current);
@@ -106,7 +111,7 @@ export function Combobox({
     );
 
     return () => window.clearTimeout(timeoutId);
-  }, [open, query, searchOnEmpty]);
+  }, [searchOpen, query, searchOnEmpty]);
 
   const visibleOptions = useMemo(() => {
     const currentValue = selectedOption?.value;
@@ -118,26 +123,72 @@ export function Combobox({
     );
   }, [excludedValues, normalizedClientFilter, options, query, selectedOption?.value]);
 
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          aria-expanded={open}
-          className={cn("w-full justify-between", widthClassName)}
-          disabled={disabled}
-          type="button"
-          variant="outline"
-        >
+  const trigger = (
+    <PopoverTrigger asChild>
+      <Button
+        aria-description={status?.label}
+        aria-expanded={open}
+        className={cn("w-full justify-between", widthClassName)}
+        disabled={disabled && !status}
+        type="button"
+        variant="outline"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          {status ? (
+            <span
+              aria-hidden="true"
+              className="grid size-5 shrink-0 place-items-center rounded-full bg-[color:var(--accent)]/10 text-[color:var(--accent-strong)]"
+            >
+              {status.icon}
+            </span>
+          ) : null}
           <span className="truncate text-left">
             {selectedOption?.label ?? <span className="muted">{placeholder}</span>}
           </span>
-          <ChevronsUpDown className="size-4 opacity-70" />
-        </Button>
-      </PopoverTrigger>
+        </span>
+        {!disabled || !status ? <ChevronsUpDown className="size-4 opacity-70" /> : null}
+      </Button>
+    </PopoverTrigger>
+  );
+
+  const triggerWithStatus = status ? (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+        <TooltipContent className="grid max-w-64 gap-0.5">
+          <span className="font-medium [overflow-wrap:anywhere]">
+            {selectedOption?.label ?? placeholder}
+          </span>
+          <span className="muted">{status.label}</span>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  ) : (
+    trigger
+  );
+
+  if (disabled && status) {
+    return (
+      <Popover open={open} onOpenChange={setOpen}>
+        {triggerWithStatus}
+        <PopoverContent aria-label={status.label} className="grid w-fit gap-1 text-sm">
+          <p className="font-medium [overflow-wrap:anywhere]">
+            {selectedOption?.label ?? placeholder}
+          </p>
+          <p className="muted text-xs">{status.label}</p>
+        </PopoverContent>
+      </Popover>
+    );
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      {triggerWithStatus}
       <PopoverContent
         className={cn("w-[min(24rem,var(--radix-popover-trigger-width))] p-3", contentClassName)}
       >
         <div className="grid gap-3">
+          {status ? <p className="muted text-xs">{status.label}</p> : null}
           <Input
             autoFocus
             onChange={(event) => setQuery(event.target.value)}
@@ -170,7 +221,7 @@ export function Combobox({
                 {visibleOptions.map((option) => (
                   <button
                     key={option.value}
-                    className="grid w-full grid-cols-[auto_1fr_auto] items-start gap-3 border-b border-[color:var(--line)] px-3 py-3 text-left text-sm last:border-b-0 hover:bg-[color:var(--panel)]"
+                    className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 border-b border-[color:var(--line)] px-3 py-3 text-left text-sm last:border-b-0 hover:bg-[color:var(--panel)]"
                     onClick={() => {
                       onSelect(option);
                       setOpen(false);
@@ -183,7 +234,7 @@ export function Combobox({
                         selectedOption?.value === option.value ? "opacity-100" : "opacity-0",
                       )}
                     />
-                    <span>{option.label}</span>
+                    <span className="[overflow-wrap:anywhere]">{option.label}</span>
                     {typeof option.score === "number" ? (
                       <span className="muted whitespace-nowrap">{option.score.toFixed(2)}</span>
                     ) : (

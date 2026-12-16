@@ -19,7 +19,7 @@ import {
   retireDocumentForNewVersion,
 } from "@/lib/documents/tax-coverage";
 import { saveUploadedFile } from "@/lib/files/save-upload";
-import { PdfExtractionError, extractPdfText } from "@/lib/pdf/extract-pdf-text";
+import { PdfExtractionError, extractVisiblePdfText } from "@/lib/pdf/extract-pdf-text";
 import { parseLandpressXls } from "@/lib/pdf/invoice-document-parser";
 import {
   UnsupportedRuInvoiceXlsError,
@@ -34,7 +34,7 @@ import {
 import { ingestInvoiceDocument, ingestVatInvoice } from "@/lib/pdf/persist";
 import { completeScannedPaymentRows, readScannedInvoiceRows } from "@/lib/pdf/scanned-invoice-rows";
 import { enrichScannedPublications } from "@/lib/pdf/scanned-publications";
-import { prepareInvoiceFiles } from "@/lib/pdf/split-invoices";
+import { type PreparedInvoiceFile, prepareInvoiceFiles } from "@/lib/pdf/split-invoices";
 import type { ParsedVatInvoice } from "@/lib/pdf/types";
 import { prisma } from "@/lib/prisma";
 import { abortAction, appAction, appFormDataAction } from "@/utils/appAction";
@@ -481,9 +481,10 @@ const uploadSingleDocument = async ({
   partyChoices?: PartyChoices;
   extractionError?: unknown;
   forceReview?: boolean;
-  ocrEngine?: "rust" | "legacy";
+  ocrEngine?: PreparedInvoiceFile["ocrEngine"];
 }) => {
   const rustOcr = ocrEngine === "rust";
+  const textPdf = ocrEngine === "text";
   const sourceFilePath = await saveUploadedFile(file);
   let createdId: number | null = null;
   let contentHash: string | null = null;
@@ -505,9 +506,9 @@ const uploadSingleDocument = async ({
         extractionStatus: { not: DocumentStatus.FAILED },
       },
       select: { id: true, isCurrent: true },
-      ...(rustOcr ? { orderBy: { isCurrent: "desc" as const } } : {}),
+      ...(rustOcr || textPdf ? { orderBy: { isCurrent: "desc" as const } } : {}),
     });
-    if (rustOcr && existingContent?.isCurrent) {
+    if ((rustOcr || textPdf) && existingContent?.isCurrent) {
       throw new DuplicateDocumentError("Duplicate document");
     }
 
@@ -578,8 +579,10 @@ const uploadSingleDocument = async ({
       }
       documentDate = parseDocumentDate(detectedDocument.parsed.documentDate);
     } else {
-      resolvedText = extractedText || (await extractPdfText(sourceFilePath));
-      detectedDocument = detectAndParseDocument(resolvedText);
+      resolvedText = extractedText || (await extractVisiblePdfText(sourceFilePath));
+      detectedDocument = textPdf
+        ? detectAndParseDocument(resolvedText, { visiblePdfText: true })
+        : detectAndParseDocument(resolvedText);
       documentDate = parseDocumentDate(detectedDocument.parsed.documentDate);
     }
 

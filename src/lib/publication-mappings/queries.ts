@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { z } from "zod";
 
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -11,6 +12,7 @@ import type {
   PublicationIssueMatchSummary,
   PublicationIssueRegistryFilter,
   PublicationIssueRegistryItem,
+  SavedExpectedIssue,
 } from "@/lib/publication-mappings/types";
 
 const toDocumentMatchDetail = (match: {
@@ -40,6 +42,60 @@ const toDocumentMatchDetail = (match: {
 });
 
 const REGISTRY_OCCURRENCE_LIMIT = 10;
+
+const receiptCandidatesSchema = z.array(
+  z.object({
+    externalIssueId: z.number().int(),
+    externalIssueNumber: z.string(),
+  }),
+);
+
+const getSavedExpectedIssues = async (
+  documentId: number | undefined,
+  publicationIssueIds: number[],
+) => {
+  const byIssue = new Map<number, SavedExpectedIssue>();
+  if (publicationIssueIds.length === 0) return byIssue;
+
+  const expectations = await prisma.expectedPublicationIssue.findMany({
+    where: {
+      specialDocument: {
+        ...(documentId ? { documentId } : currentDocumentWhere),
+        publicationIssueId: { in: publicationIssueIds },
+      },
+    },
+    orderBy: { specialDocumentId: "asc" },
+    select: {
+      externalEditionId: true,
+      externalEditionName: true,
+      expectedIssueNumber: true,
+      receiptCandidates: true,
+      specialDocument: { select: { publicationIssueId: true, documentId: true } },
+    },
+  });
+  for (const expectation of expectations) {
+    const issueId = expectation.specialDocument.publicationIssueId;
+    if (issueId === null) continue;
+
+    const candidates = receiptCandidatesSchema.safeParse(expectation.receiptCandidates);
+    const receiptCandidates = candidates.success ? candidates.data : [];
+    const previous = byIssue.get(issueId);
+    if (
+      previous &&
+      (documentId || previous.receiptCandidates.length > 0 || receiptCandidates.length === 0)
+    )
+      continue;
+
+    byIssue.set(issueId, {
+      externalEditionId: expectation.externalEditionId,
+      externalEditionName: expectation.externalEditionName,
+      expectedIssueNumber: expectation.expectedIssueNumber,
+      receiptCandidates,
+      ...(documentId ? {} : { reviewDocumentId: expectation.specialDocument.documentId }),
+    });
+  }
+  return byIssue;
+};
 
 const currentDocumentWhere = {
   document: {
@@ -494,6 +550,7 @@ export const getPublicationIssueRegistry = cache(
       confirmedMatchCounts,
       savedDocumentIssueMatches,
       mappingDocumentContexts,
+      savedExpectedIssues,
     ] = await Promise.all([
       getExactCandidateCounts(
         items.map((item) => ({
@@ -509,6 +566,7 @@ export const getPublicationIssueRegistry = cache(
         publicationIssueIds,
         unmatchedOnly: filter === "unmatched" || filter === "document-unmatched",
       }),
+      getSavedExpectedIssues(documentId, publicationIssueIds),
     ]);
 
     const registryItems = items.map((item) => {
@@ -528,6 +586,7 @@ export const getPublicationIssueRegistry = cache(
         ...mapSummary(item),
         ...counts,
         fullyMatched,
+        expectedIssue: savedExpectedIssues.get(item.id),
         hasConfirmedDocumentMatch,
         documentOccurrences: mapDocumentOccurrences(item.lineItems),
         documentOccurrenceCount: item._count.lineItems,

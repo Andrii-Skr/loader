@@ -11,6 +11,16 @@ declare module "pg" {
     connectionTimeoutMillis?: number;
   }
 
+  export class Client {
+    constructor(config?: PoolConfig);
+    connect(): Promise<void>;
+    query<TRow extends QueryResultRow = QueryResultRow>(
+      text: string,
+      params?: unknown[],
+    ): Promise<QueryResult<TRow>>;
+    end(): Promise<void>;
+  }
+
   export class Pool {
     constructor(config?: PoolConfig);
     query<TRow extends QueryResultRow = QueryResultRow>(

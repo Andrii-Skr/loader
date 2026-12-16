@@ -95,6 +95,9 @@ export const saveDocumentReview = async (input: ValidatedDocumentReview) =>
         await tx.specialDocumentExternalMatch.deleteMany({
           where: { specialDocument: { documentId: document.id } },
         });
+        await tx.expectedPublicationIssue.deleteMany({
+          where: { specialDocument: { documentId: document.id } },
+        });
         await tx.specialDocument.updateMany({
           where: { documentId: document.id },
           data: {
@@ -207,6 +210,10 @@ export const saveDocumentReview = async (input: ValidatedDocumentReview) =>
           : original?.publicationIssueId;
         if (changed && original)
           await tx.specialDocumentExternalMatch.deleteMany({
+            where: { specialDocumentId: original.id },
+          });
+        if (publicationChanged && original)
+          await tx.expectedPublicationIssue.deleteMany({
             where: { specialDocumentId: original.id },
           });
         const data = {

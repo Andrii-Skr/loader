@@ -1,4 +1,5 @@
 import { auth } from "@/auth";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Link, redirect } from "@/i18n/navigation";
 import { type AppLocale, routing } from "@/i18n/routing";
@@ -21,15 +22,17 @@ export default async function CounterpartiesPage({
     getCounterpartyDirectory(),
   ]);
   return (
-    <Card className="grid min-w-0 gap-6 p-6 md:p-8">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="font-[family-name:var(--font-display)] text-3xl">{t("title")}</h1>
-          <p className="mt-2 max-w-2xl text-sm text-muted-foreground">{t("description")}</p>
+    <Card className="grid min-w-0 gap-5 rounded-[24px] p-4 sm:rounded-[32px] sm:p-6 lg:p-8">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="font-[family-name:var(--font-display)] text-2xl [overflow-wrap:anywhere] sm:text-3xl">
+            {t("title")}
+          </h1>
+          <p className="muted mt-1.5 max-w-2xl text-sm">{t("description")}</p>
         </div>
-        <Link className="text-sm underline" href="/dashboard">
-          {t("back")}
-        </Link>
+        <Button asChild className="min-h-11 sm:min-h-9" size="sm" variant="outline">
+          <Link href="/dashboard">{t("back")}</Link>
+        </Button>
       </div>
       <CounterpartyDirectoryClient entries={entries} />
     </Card>

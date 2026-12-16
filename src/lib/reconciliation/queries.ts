@@ -136,6 +136,15 @@ export const getMonthlyReconciliationReport = cache(async (monthKey: string) => 
         },
         lineItems: {
           select: {
+            id: true,
+            publicationIssueId: true,
+            expectedIssue: {
+              select: {
+                externalEditionName: true,
+                expectedIssueNumber: true,
+                receiptCandidates: true,
+              },
+            },
             publicationIssueConfirmedAt: true,
             externalMatchCount: true,
             publicationIssue: {
@@ -200,10 +209,35 @@ export const getMonthlyReconciliationReport = cache(async (monthKey: string) => 
     );
   });
 
-  return buildMonthlyReconciliationReport({
-    monthKey,
-    externalPeriod: externalReceipt.externalPeriod,
-    pdfRows,
-    receiptRows: externalReceipt.rows,
-  });
+  return {
+    ...buildMonthlyReconciliationReport({
+      monthKey,
+      externalPeriod: externalReceipt.externalPeriod,
+      pdfRows,
+      receiptRows: externalReceipt.rows,
+    }),
+    receiptConflicts: documents.flatMap((document) =>
+      document.lineItems.flatMap((line) => {
+        const expected = line.expectedIssue;
+        if (
+          !expected ||
+          line.publicationIssueId === null ||
+          !Array.isArray(expected.receiptCandidates) ||
+          expected.receiptCandidates.length === 0
+        )
+          return [];
+
+        return [
+          {
+            lineId: line.id,
+            publicationIssueId: line.publicationIssueId,
+            documentId: document.id,
+            documentLabel: document.documentNumber ?? document.sourceFileName,
+            externalEditionName: expected.externalEditionName,
+            expectedIssueNumber: expected.expectedIssueNumber,
+          },
+        ];
+      }),
+    ),
+  };
 });

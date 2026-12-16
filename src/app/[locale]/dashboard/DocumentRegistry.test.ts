@@ -128,6 +128,7 @@ it("preserves the version history and reports a transport failure without refres
         currency: "RUB",
         mappingStatus: "unparsed",
         reviewRequired: true,
+        partySelectionRequired: true,
         lineItemsCount: 1,
         hasTaxInvoice: false,
         versionHistory: [version, { ...version, id: 2, revision: 2, isCurrent: false }],
@@ -142,6 +143,12 @@ it("preserves the version history and reports a transport failure without refres
   expect(row).toBeDefined();
   state.rowMode = true;
   const rowTree = (row?.type as (props: unknown) => unknown)(row?.props);
+  expect(
+    findElement(rowTree, (element) => element.props.children === "partyReviewStatus"),
+  ).toBeDefined();
+  expect(
+    findElement(rowTree, (element) => element.props.children === "chooseSupplier"),
+  ).toBeDefined();
   const button = findElement(
     rowTree,
     (element) =>

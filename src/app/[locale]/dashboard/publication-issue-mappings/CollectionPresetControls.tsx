@@ -78,20 +78,25 @@ export function CollectionPresetControls({
   });
 
   return (
-    <div className="grid gap-3 border-t border-[color:var(--line)] pt-3">
+    <div className="grid min-w-0 gap-3 border-t border-[color:var(--line)] pt-3">
       <p className="text-sm text-[color:var(--ink-soft)]">{t("presetHelp")}</p>
-      {preset ? <p className="text-sm">{t("presetSelected", { name: preset.name })}</p> : null}
-      <form className="flex flex-wrap items-start gap-3" onSubmit={remember}>
-        <label className="grid min-w-48 flex-1 gap-1 text-xs text-[color:var(--ink-soft)]">
+      {preset ? (
+        <p className="text-sm [overflow-wrap:anywhere]">
+          {t("presetSelected", { name: preset.name })}
+        </p>
+      ) : null}
+      <form className="grid gap-3 sm:flex sm:flex-wrap sm:items-start" onSubmit={remember}>
+        <label className="grid min-w-0 gap-1 text-xs text-[color:var(--ink-soft)] sm:min-w-48 sm:flex-1">
           {t("presetName")}
           <Input {...form.register("name")} disabled={pending} maxLength={160} />
           {form.formState.errors.name ? (
             <span role="alert">{form.formState.errors.name.message}</span>
           ) : null}
         </label>
-        <label className="grid min-w-48 flex-1 gap-1 text-xs text-[color:var(--ink-soft)]">
+        <label className="grid min-w-0 gap-1 text-xs text-[color:var(--ink-soft)] sm:min-w-48 sm:flex-1">
           {t("presetExisting")}
           <Combobox
+            contentClassName="max-w-[var(--radix-popover-content-available-width)]"
             disabled={pending}
             initialOptions={preset ? [{ value: preset.id, label: preset.name }] : []}
             selectedOption={preset ? { value: preset.id, label: preset.name } : null}
@@ -145,12 +150,18 @@ export function CollectionPresetControls({
             }}
           />
         </label>
-        <div className="flex flex-wrap gap-2 pt-5">
-          <Button type="submit" variant="outline" disabled={pending}>
+        <div className="flex flex-wrap gap-2 sm:pt-5">
+          <Button
+            className="max-sm:h-auto max-sm:min-h-11 max-sm:whitespace-normal"
+            type="submit"
+            variant="outline"
+            disabled={pending}
+          >
             {pending ? t("savePending") : t("presetRemember")}
           </Button>
           {preset ? (
             <Button
+              className="max-sm:h-auto max-sm:min-h-11 max-sm:whitespace-normal"
               type="button"
               variant="outline"
               disabled={pending}

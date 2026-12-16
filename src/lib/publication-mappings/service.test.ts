@@ -20,12 +20,14 @@ const prismaMocks = vi.hoisted(() => {
     externalEditionSourceUpsert,
     publicationIssueFindUnique,
     publicationMappingFindMany: publicationFindMany,
+    specialDocumentFindMany: vi.fn(),
     transaction: vi.fn(async (callback: (txArg: typeof tx) => Promise<unknown>) => callback(tx)),
     tx,
   };
 });
 
 const externalRepositoryMocks = vi.hoisted(() => ({
+  getEditionReceiptIssues: vi.fn(),
   getExternalEditionsByIds: vi.fn(),
   searchExternalEditions: vi.fn(),
   searchExternalIssueNumbersByEdition: vi.fn(),
@@ -43,6 +45,7 @@ vi.mock("@/lib/prisma", () => ({
       findMany: prismaMocks.publicationMappingFindMany,
       deleteMany: vi.fn(),
     },
+    specialDocument: { findMany: prismaMocks.specialDocumentFindMany },
     $transaction: prismaMocks.transaction,
   },
 }));
@@ -56,10 +59,108 @@ vi.mock("@/lib/publication-mappings/config", () => ({
 }));
 
 import {
+  getInitialIssueNumberOptions,
   replacePublicationMappings,
   searchIssueNumberCandidates,
   searchPublicationCandidates,
 } from "@/lib/publication-mappings/service";
+
+describe("initial issue options at the year boundary", () => {
+  const receipt = (externalIssueId: number, externalIssueNumber: string) => ({
+    externalEditionId: 5,
+    externalEditionName: "Edition",
+    externalIssueId,
+    externalIssueNumber,
+  });
+  const input = { publicationIssueId: 12, externalEditionId: 5, documentId: 20 };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMocks.publicationIssueFindUnique.mockResolvedValue({
+      issueNumber: { canonicalValue: "01-26" },
+    });
+    prismaMocks.specialDocumentFindMany.mockResolvedValue([
+      {
+        description: "Edition № 1",
+        document: { documentDate: new Date("2026-12-20"), documentContour: "UA" },
+      },
+    ]);
+    externalRepositoryMocks.getEditionReceiptIssues.mockResolvedValue([
+      receipt(10, "12-26 (special)"),
+      receipt(9, "01-26"),
+    ]);
+  });
+
+  it("looks up the new year even when last year's first issue is in the catalogue and receipts", async () => {
+    externalRepositoryMocks.searchExternalIssueNumbersByEdition.mockResolvedValue([
+      { id: 9, number: "01-26" },
+    ]);
+
+    const result = await getInitialIssueNumberOptions(input);
+    expect(externalRepositoryMocks.searchExternalIssueNumbersByEdition).toHaveBeenCalledWith({
+      externalEditionId: 5,
+      query: "01-27",
+    });
+    expect(result.candidates[0]?.isExactMatch).toBe(false);
+    expect(result.suggestion).toEqual({
+      kind: "expected",
+      preview: { templateIssueId: 10, expectedIssueNumber: "01-27 (special)" },
+    });
+  });
+
+  it("uses the received first issue when the new year's shipment is already in history", async () => {
+    externalRepositoryMocks.getEditionReceiptIssues.mockResolvedValue([
+      receipt(11, "01-27"),
+      receipt(10, "12-26"),
+      receipt(9, "01-26"),
+    ]);
+    externalRepositoryMocks.searchExternalIssueNumbersByEdition.mockResolvedValue([
+      { id: 9, number: "01-26" },
+      { id: 11, number: "01-27" },
+    ]);
+
+    const result = await getInitialIssueNumberOptions(input);
+    expect(result.candidates[0]).toMatchObject({ externalIssueId: 11, isExactMatch: true });
+    expect(result.suggestion).toBeUndefined();
+  });
+
+  it.each([
+    { printed: "1", number: "01", date: "2026-11-30" },
+    { printed: "2", number: "02", date: "2026-12-01" },
+  ])(
+    "suggests the next year after 08/26 for issue $printed on $date",
+    async ({ printed, number, date }) => {
+      prismaMocks.publicationIssueFindUnique.mockResolvedValue({
+        issueNumber: { canonicalValue: `${number}-26` },
+      });
+      prismaMocks.specialDocumentFindMany.mockResolvedValue([
+        {
+          description: `Edition № ${printed}`,
+          document: { documentDate: new Date(date), documentContour: "RU" },
+        },
+      ]);
+      externalRepositoryMocks.getEditionReceiptIssues.mockResolvedValue([
+        receipt(10, "08/26"),
+        receipt(9, `${number}/26`),
+      ]);
+      externalRepositoryMocks.searchExternalIssueNumbersByEdition.mockResolvedValue([
+        { id: 9, number: `${number}/26` },
+      ]);
+
+      const result = await getInitialIssueNumberOptions(input);
+
+      expect(externalRepositoryMocks.searchExternalIssueNumbersByEdition).toHaveBeenCalledWith({
+        externalEditionId: 5,
+        query: `${number}-27`,
+      });
+      expect(result.candidates[0]?.isExactMatch).toBe(false);
+      expect(result.suggestion).toEqual({
+        kind: "expected",
+        preview: { templateIssueId: 10, expectedIssueNumber: `${number}/27` },
+      });
+    },
+  );
+});
 
 describe("searchPublicationCandidates", () => {
   beforeEach(() => {

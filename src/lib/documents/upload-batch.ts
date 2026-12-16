@@ -133,3 +133,44 @@ export const reconcilePartyRetry = (
     return result ? getPendingPartySelections(item.file, [result]) : [item];
   });
 };
+
+/** Recheck other files after a confirmation changed the counterparty directory. */
+export const retryOtherPendingInvoices = async (
+  queue: PendingPartySelection[],
+  confirmedFile: File,
+  upload: (data: FormData) => Promise<UploadInvoiceActionResult>,
+) => {
+  const results: UploadInvoiceActionResult[] = [];
+  const partySelections: PendingPartySelection[] = [];
+  let requestFailedFile: string | null = null;
+
+  for (const [index, item] of queue.entries()) {
+    if (item.file === confirmedFile) {
+      partySelections.push(item);
+      continue;
+    }
+
+    const data = new FormData();
+    data.append("document", item.file);
+    if (item.sourcePages) data.append("sourcePages", JSON.stringify(item.sourcePages));
+
+    try {
+      const result = await upload(data);
+      results.push(result);
+      if (result.errorKey || result.results.length === 0) {
+        if (!result.errorKey) requestFailedFile = item.fileName;
+        partySelections.push(...queue.slice(index));
+        break;
+      }
+      for (const pending of getPendingPartySelections(item.file, result.results)) {
+        partySelections.push({ ...pending, choices: item.choices });
+      }
+    } catch {
+      requestFailedFile = item.fileName;
+      partySelections.push(...queue.slice(index));
+      break;
+    }
+  }
+
+  return { actionResult: combineUploadResults(results), partySelections, requestFailedFile };
+};

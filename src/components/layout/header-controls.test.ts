@@ -33,7 +33,8 @@ it("keeps document context, repeated query parameters and hash when switching lo
     themeLabel: "Theme",
     themeLabels: { light: "Light", dark: "Dark", system: "System" },
   });
-  const localeButtons = tree.props.children[0].props.children[1].props.children;
+  const controls = tree.props.children[1];
+  const localeButtons = controls.props.children[0].props.children[1].props.children;
   const ukrainian = localeButtons.find((button: { key: string }) => button.key === "uk");
   ukrainian.props.onClick();
   expect(replace).toHaveBeenCalledWith(

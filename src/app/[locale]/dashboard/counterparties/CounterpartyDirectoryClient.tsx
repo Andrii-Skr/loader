@@ -43,6 +43,7 @@ import { useRouter } from "@/i18n/navigation";
 import type { DirectoryEntry } from "@/lib/counterparties/schema";
 import { type PartyRole, directoryFormSchema } from "@/lib/counterparties/schema";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { Plus, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
@@ -66,17 +67,27 @@ export function CounterpartyDirectoryClient({ entries }: { entries: DirectoryEnt
   );
   return (
     <div className="grid min-w-0 gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        {(["recipient", "supplier"] as const).map((value) => (
-          <Button
-            key={value}
-            onClick={() => setRole(value)}
-            variant={role === value ? "default" : "outline"}
-          >
-            {t(value)}
-          </Button>
-        ))}
-        <Button className="ml-auto" onClick={() => setEdit({ operation: "save", entry: null })}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="grid w-full grid-cols-2 gap-1 rounded-[20px] border border-[color:var(--line)] bg-[color:var(--panel-strong)] p-1 sm:w-auto">
+          {(["recipient", "supplier"] as const).map((value) => (
+            <Button
+              aria-pressed={role === value}
+              className="min-w-0 rounded-[15px] px-2 shadow-none sm:px-4"
+              key={value}
+              onClick={() => setRole(value)}
+              type="button"
+              variant={role === value ? "default" : "ghost"}
+            >
+              {t(value)}
+            </Button>
+          ))}
+        </div>
+        <Button
+          className="w-full sm:w-auto"
+          onClick={() => setEdit({ operation: "save", entry: null })}
+          type="button"
+        >
+          <Plus aria-hidden="true" />
           {t("createNew")}
         </Button>
       </div>
@@ -87,13 +98,13 @@ export function CounterpartyDirectoryClient({ entries }: { entries: DirectoryEnt
         onChange={(event) => setQuery(event.target.value)}
       />
       {error ? (
-        <p className="text-sm text-destructive" role="alert">
+        <p className="text-sm text-[color:var(--accent-strong)]" role="alert">
           {error}
         </p>
       ) : null}
-      <TableShell className="max-w-full">
-        <Table className="min-w-[850px]">
-          <TableHeader>
+      <TableShell className="rounded-[20px]">
+        <Table className="block lg:table lg:min-w-[850px]">
+          <TableHeader className="sr-only lg:not-sr-only lg:table-header-group">
             <TableRow>
               <TableHead>{t("name")}</TableHead>
               <TableHead>{t("taxId")}</TableHead>
@@ -102,19 +113,35 @@ export function CounterpartyDirectoryClient({ entries }: { entries: DirectoryEnt
               <TableHead>{t("actions")}</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody className="block lg:table-row-group">
             {visible.map((entry) => (
-              <TableRow key={entry.id}>
-                <TableCell className="font-medium">{entry.name}</TableCell>
-                <TableCell>
+              <TableRow
+                className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)] gap-x-3 gap-y-2.5 p-3.5 lg:table-row lg:p-0"
+                key={entry.id}
+              >
+                <TableCell className="col-span-full block min-w-0 font-semibold [overflow-wrap:anywhere] max-lg:p-0 lg:table-cell">
+                  {entry.name}
+                </TableCell>
+                <TableCell className="block min-w-0 break-words max-lg:p-0 lg:table-cell">
+                  <span className="muted block text-xs lg:hidden">{t("taxId")}</span>
                   {entry.taxId.startsWith("name:") ? t("noTaxId") : entry.taxId}
                 </TableCell>
-                <TableCell>{entry.documentCount}</TableCell>
-                <TableCell>
+                <TableCell className="block max-lg:p-0 lg:table-cell">
+                  <span className="muted block text-xs lg:hidden">{t("documents")}</span>
+                  {entry.documentCount}
+                </TableCell>
+                <TableCell
+                  className={
+                    entry.aliases.length > 0
+                      ? "col-span-full block min-w-0 max-lg:p-0 lg:table-cell"
+                      : "hidden lg:table-cell"
+                  }
+                >
+                  <span className="muted mb-1 block text-xs lg:hidden">{t("aliases")}</span>
                   <div className="grid gap-2">
                     {entry.aliases.map((alias) => (
                       <div key={alias.id} className="flex items-center gap-2 text-xs">
-                        <span className="max-w-xs break-words">
+                        <span className="min-w-0 max-w-xs flex-1 [overflow-wrap:anywhere] lg:flex-none">
                           {alias.name} · {alias.contour} ·{" "}
                           {alias.scope
                             ? (entries.find((e) => e.role === "supplier" && e.taxId === alias.scope)
@@ -124,7 +151,9 @@ export function CounterpartyDirectoryClient({ entries }: { entries: DirectoryEnt
                         <Button
                           aria-label={t("removeAlias", { name: alias.name })}
                           disabled={pending}
-                          size="sm"
+                          className="size-10 shrink-0 lg:size-9"
+                          size="icon"
+                          type="button"
                           variant="ghost"
                           onClick={() =>
                             startTransition(async () => {
@@ -137,16 +166,17 @@ export function CounterpartyDirectoryClient({ entries }: { entries: DirectoryEnt
                             })
                           }
                         >
-                          ×
+                          <X aria-hidden="true" />
                         </Button>
                       </div>
                     ))}
                   </div>
                 </TableCell>
-                <TableCell>
-                  <div className="flex flex-wrap gap-1">
+                <TableCell className="col-span-full block max-lg:border-t max-lg:border-[color:var(--line)] max-lg:px-0 max-lg:pt-2.5 max-lg:pb-0 lg:table-cell">
+                  <div className="flex flex-wrap gap-1.5">
                     <Button
                       variant="outline"
+                      className="min-h-11 lg:min-h-9"
                       size="sm"
                       onClick={() => setEdit({ operation: "save", entry })}
                     >
@@ -154,6 +184,7 @@ export function CounterpartyDirectoryClient({ entries }: { entries: DirectoryEnt
                     </Button>
                     <Button
                       variant="outline"
+                      className="min-h-11 lg:min-h-9"
                       size="sm"
                       onClick={() => setEdit({ operation: "alias", entry })}
                     >
@@ -161,6 +192,7 @@ export function CounterpartyDirectoryClient({ entries }: { entries: DirectoryEnt
                     </Button>
                     <Button
                       variant="ghost"
+                      className="min-h-11 lg:min-h-9"
                       size="sm"
                       onClick={() => setEdit({ operation: "merge", entry })}
                     >
@@ -171,8 +203,10 @@ export function CounterpartyDirectoryClient({ entries }: { entries: DirectoryEnt
               </TableRow>
             ))}
             {!visible.length ? (
-              <TableRow>
-                <TableCell colSpan={5}>{t("empty")}</TableCell>
+              <TableRow className="block lg:table-row">
+                <TableCell className="muted block lg:table-cell" colSpan={5}>
+                  {t("empty")}
+                </TableCell>
               </TableRow>
             ) : null}
           </TableBody>
@@ -234,8 +268,13 @@ function DirectoryEditor({
         ? t("addAlias")
         : t("merge");
   return (
-    <AlertDialog open>
-      <AlertDialogContent className="max-h-[90vh] overflow-auto">
+    <AlertDialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !pending) onClose();
+      }}
+    >
+      <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
@@ -388,15 +427,21 @@ function DirectoryEditor({
               />
             ) : null}
             {error ? (
-              <p role="alert" className="text-sm text-destructive">
+              <p role="alert" className="text-sm text-[color:var(--accent-strong)]">
                 {error}
               </p>
             ) : null}
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" disabled={pending} onClick={onClose}>
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+              <Button
+                className="min-w-0 whitespace-normal"
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={onClose}
+              >
                 {t("cancel")}
               </Button>
-              <Button disabled={pending} type="submit">
+              <Button className="min-w-0 whitespace-normal" disabled={pending} type="submit">
                 {pending
                   ? t("pending")
                   : state.operation === "merge"

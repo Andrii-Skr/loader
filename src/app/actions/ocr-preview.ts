@@ -1,6 +1,7 @@
 "use server";
 
 import { type OcrPreviewResult, ocrPreviewSchema } from "@/lib/documents/ocr-preview";
+import { invoiceOcrEnabled } from "@/lib/pdf/ocr-config";
 import { detectAndParseDocument } from "@/lib/pdf/registry";
 import { RustOcrError, recognizeRustOcr } from "@/lib/pdf/rust-ocr";
 import { completeScannedPaymentRows, readScannedInvoiceRows } from "@/lib/pdf/scanned-invoice-rows";
@@ -10,6 +11,7 @@ import { abortAction, appFormDataAction, continueAction } from "@/utils/appActio
 
 export const previewRustOcr = appFormDataAction<{ file: File }, { file: File }, OcrPreviewResult>(
   async ({ file }) => {
+    if (!invoiceOcrEnabled) return { errorKey: "ocrUnavailable" };
     try {
       const pages = await recognizeRustOcr(file);
       const groups = groupRustInvoicePages(pages.map((page) => page.text));

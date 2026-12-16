@@ -119,7 +119,10 @@ export type DetectedDocument = {
   lookupLocale: string;
 };
 
-export const detectAndParseDocument = (rawText: string): DetectedDocument => {
+export const detectAndParseDocument = (
+  rawText: string,
+  { visiblePdfText = false } = {},
+): DetectedDocument => {
   if (countRuPaymentInvoices(rawText) > 1) {
     throw new InvoiceDetectionError("multipleInvoicesInFile", "Multiple invoices in one file");
   }
@@ -128,7 +131,7 @@ export const detectAndParseDocument = (rawText: string): DetectedDocument => {
       contour: "RU",
       parserVersion: "invoice-ru-pdf-v1",
       documentTypeId: 2,
-      parsed: parseRuPaymentInvoice(rawText),
+      parsed: parseRuPaymentInvoice(rawText, { visiblePdfText }),
       parsePublicationIssueDescription: parsePublicationIssueDescriptionRuV1,
       lookupLocale: "ru-RU",
     };

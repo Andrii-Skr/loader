@@ -1,3 +1,5 @@
+import { cache } from "react";
+
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
@@ -6,6 +8,7 @@ import {
   getExternalEditionSourceName,
 } from "@/lib/publication-mappings/config";
 import {
+  getEditionReceiptIssues,
   getExactExternalEditionCounts,
   getExactExternalIssueNumberCounts,
   getExternalEditionsByIds,
@@ -18,6 +21,12 @@ import {
   scoreIssueSimilarity,
   scoreTextSimilarity,
 } from "@/lib/publication-mappings/matching";
+import {
+  getIssueYearRolloverTemplate,
+  isEarlyIssueOfYear,
+  resolveReceiptIssueNumber,
+  suggestExpectedIssue,
+} from "@/lib/publication-mappings/receipt-issue";
 import type {
   IssueNumberCandidateDto,
   PublicationCandidateDto,
@@ -238,13 +247,27 @@ export const searchIssueNumberCandidates = async ({
     return [];
   }
 
-  const targetIssueNumber = query?.trim() || publicationIssue.issueNumber.canonicalValue;
+  return searchIssueNumberByTarget({
+    externalEditionId,
+    targetIssueNumber: query?.trim() || publicationIssue.issueNumber.canonicalValue,
+    isManualSearch: Boolean(query?.trim()),
+  });
+};
+
+const searchIssueNumberByTarget = async ({
+  externalEditionId,
+  targetIssueNumber,
+  isManualSearch = false,
+}: {
+  externalEditionId: number;
+  targetIssueNumber: string;
+  isManualSearch?: boolean;
+}): Promise<IssueNumberCandidateDto[]> => {
   const issues = await searchExternalIssueNumbersByEdition({
     externalEditionId,
     query: targetIssueNumber,
   });
   const normalizedTarget = normalizeIssueLookupText(targetIssueNumber);
-  const isManualSearch = Boolean(query?.trim());
   const compactTarget = normalizedTarget.replace(/\s+/gu, "");
 
   return issues
@@ -289,6 +312,56 @@ export const searchIssueNumberCandidates = async ({
         left.externalIssueNumber.localeCompare(right.externalIssueNumber, "uk-UA"),
     )
     .slice(0, 40);
+};
+
+const getReceiptHistory = cache((editionId: number) => getEditionReceiptIssues([editionId]));
+
+export const getInitialIssueNumberOptions = async ({
+  publicationIssueId,
+  externalEditionId,
+  documentId,
+}: {
+  publicationIssueId: number;
+  externalEditionId: number;
+  documentId?: number;
+}) => {
+  const issue = await getPublicationIssueForMatching(publicationIssueId);
+  if (!issue) return { candidates: [] };
+
+  const canonicalNumber = issue.issueNumber.canonicalValue;
+  const history =
+    documentId && isEarlyIssueOfYear(canonicalNumber)
+      ? await getReceiptHistory(externalEditionId)
+      : undefined;
+  const rolloverTemplate = history && getIssueYearRolloverTemplate(canonicalNumber, history);
+  let targetIssueNumber = canonicalNumber;
+  if (documentId && rolloverTemplate) {
+    const lines = await prisma.specialDocument.findMany({
+      where: { publicationIssueId, documentId },
+      select: {
+        description: true,
+        document: { select: { documentDate: true, documentContour: true } },
+      },
+    });
+    targetIssueNumber = resolveReceiptIssueNumber(
+      canonicalNumber,
+      lines,
+      rolloverTemplate.externalIssueNumber,
+    );
+  }
+
+  const candidates = await searchIssueNumberByTarget({ externalEditionId, targetIssueNumber });
+  if (candidates.some((candidate) => candidate.isExactMatch)) return { candidates };
+
+  const template = targetIssueNumber === canonicalNumber ? undefined : rolloverTemplate;
+  return {
+    candidates,
+    suggestion: suggestExpectedIssue(
+      targetIssueNumber,
+      history ?? (await getReceiptHistory(externalEditionId)),
+      template,
+    ),
+  };
 };
 
 export const replacePublicationMappings = async ({

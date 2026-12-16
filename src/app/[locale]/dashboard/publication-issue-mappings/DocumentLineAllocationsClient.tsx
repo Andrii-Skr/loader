@@ -177,22 +177,34 @@ export function DocumentLineAllocationsClient({
     });
   };
 
-  return (
-    <div className="grid gap-5">
+  const saveControls = (
+    <div className="grid min-w-0 gap-2">
       <div className="flex justify-end">
-        <Button disabled={isSaving} onClick={handleSave} type="button">
+        <Button
+          className="max-lg:h-auto max-lg:min-h-11 max-lg:w-full max-lg:whitespace-normal"
+          disabled={isSaving}
+          onClick={handleSave}
+          type="button"
+        >
           <Save className="size-4" />
           {isSaving ? t("savePending") : (saveLabel ?? t("saveSubmit"))}
         </Button>
       </div>
 
       {message.error ? (
-        <p className="text-sm text-[color:var(--accent-strong)]">{message.error}</p>
+        <p className="text-sm text-[color:var(--accent-strong)]" role="alert">
+          {message.error}
+        </p>
       ) : null}
       {message.success ? (
-        <p className="text-sm text-[color:var(--success)]">{message.success}</p>
+        <output className="text-sm text-[color:var(--success)]">{message.success}</output>
       ) : null}
+    </div>
+  );
 
+  return (
+    <div className="grid min-w-0 gap-4 sm:gap-5">
+      <div className="hidden lg:block">{saveControls}</div>
       {lines.map((line) => (
         <DocumentLineAllocationEditor
           documentId={documentId}
@@ -212,6 +224,7 @@ export function DocumentLineAllocationsClient({
           onUpdate={(rowId, updater) => updateDraft(line.specialDocumentId, rowId, updater)}
         />
       ))}
+      <div className="lg:hidden">{saveControls}</div>
     </div>
   );
 }
@@ -248,9 +261,9 @@ function DocumentLineAllocationEditor({
   );
 
   return (
-    <section className="grid gap-4 rounded-[24px] border border-[color:var(--line)] bg-[color:var(--panel)] p-5">
+    <section className="grid min-w-0 gap-4 rounded-[24px] border border-[color:var(--line)] bg-[color:var(--panel)] p-3 sm:p-5">
       <div className="grid gap-1">
-        <strong>{`${line.lineNo}. ${line.description}`}</strong>
+        <strong className="[overflow-wrap:anywhere]">{`${line.lineNo}. ${line.description}`}</strong>
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-[color:var(--ink-soft)]">
           <span>{t("sourceQuantity", { quantity: line.quantity })}</span>
           <span>
@@ -269,12 +282,13 @@ function DocumentLineAllocationEditor({
       <div className="grid gap-3">
         {drafts.map((draft) => (
           <div
-            className="grid items-end gap-3 rounded-[18px] border border-[color:var(--line)] bg-[color:var(--panel-strong)] p-3 lg:grid-cols-[minmax(13rem,1fr)_minmax(10rem,0.8fr)_8rem_8rem_auto]"
+            className="grid min-w-0 grid-cols-2 items-end gap-3 rounded-[18px] border border-[color:var(--line)] bg-[color:var(--panel-strong)] p-3 lg:grid-cols-[minmax(11rem,1fr)_minmax(8rem,0.8fr)_minmax(5.5rem,8rem)_minmax(5.5rem,8rem)_auto]"
             key={draft.rowId}
           >
-            <label className="grid gap-1 text-xs text-[color:var(--ink-soft)]">
+            <label className="grid min-w-0 gap-1 text-xs text-[color:var(--ink-soft)] max-lg:col-span-2">
               {t("allocationPublication")}
               <Combobox
+                contentClassName="max-w-[var(--radix-popover-content-available-width)]"
                 initialOptions={
                   draft.externalEditionId
                     ? [{ value: draft.externalEditionId, label: draft.externalEditionName }]
@@ -320,9 +334,10 @@ function DocumentLineAllocationEditor({
                 }
               />
             </label>
-            <label className="grid gap-1 text-xs text-[color:var(--ink-soft)]">
+            <label className="grid min-w-0 gap-1 text-xs text-[color:var(--ink-soft)] max-lg:col-span-2">
               {t("allocationIssue")}
               <Combobox
+                contentClassName="max-w-[var(--radix-popover-content-available-width)]"
                 key={draft.externalEditionId ?? "no-edition"}
                 searchOnEmpty
                 disabled={draft.externalEditionId === null}
@@ -382,7 +397,7 @@ function DocumentLineAllocationEditor({
                 }
               />
             </label>
-            <label className="grid gap-1 text-xs text-[color:var(--ink-soft)]">
+            <label className="grid min-w-0 gap-1 text-xs text-[color:var(--ink-soft)]">
               {t("allocationQuantity")}
               <Input
                 min="0"
@@ -394,7 +409,7 @@ function DocumentLineAllocationEditor({
                 value={draft.quantity}
               />
             </label>
-            <label className="grid gap-1 text-xs text-[color:var(--ink-soft)]">
+            <label className="grid min-w-0 gap-1 text-xs text-[color:var(--ink-soft)]">
               {t("allocationPrice")}
               <Input
                 min="0"
@@ -417,6 +432,7 @@ function DocumentLineAllocationEditor({
             </label>
             <Button
               aria-label={t("allocationRemove")}
+              className="max-lg:col-span-2 max-lg:justify-self-end"
               disabled={drafts.length === 1}
               onClick={() => onRemove(draft.rowId)}
               size="icon"
@@ -439,10 +455,18 @@ function DocumentLineAllocationEditor({
             <span className="text-[color:var(--accent-strong)]">{t("allocationMoneyWarning")}</span>
           ) : null}
           {searchError ? (
-            <span className="text-[color:var(--accent-strong)]">{searchError}</span>
+            <span className="text-[color:var(--accent-strong)]" role="alert">
+              {searchError}
+            </span>
           ) : null}
         </div>
-        <Button onClick={onAppend} size="sm" type="button" variant="outline">
+        <Button
+          className="max-sm:min-h-11 max-sm:w-full max-sm:whitespace-normal"
+          onClick={onAppend}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
           <Plus className="size-4" />
           {t("allocationAdd")}
         </Button>

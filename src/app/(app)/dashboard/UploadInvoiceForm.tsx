@@ -34,8 +34,10 @@ import type { PartyChoices } from "@/lib/counterparties/schema";
 import {
   type PendingPartySelection,
   type UploadBatchProgress,
+  combineUploadResults,
   getPartyRetrySourcePages,
   reconcilePartyRetry,
+  retryOtherPendingInvoices,
   uploadDocumentBatch,
 } from "@/lib/documents/upload-batch";
 import { PartyChoiceDialog } from "./PartyChoiceDialog";
@@ -44,17 +46,7 @@ type UploadDocumentValues = {
   document: File[];
 };
 
-const acceptedDocuments = [
-  ".pdf",
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".xls",
-  "application/pdf",
-  "image/png",
-  "image/jpeg",
-  "application/vnd.ms-excel",
-];
+const acceptedDocuments = [".pdf", ".xls", "application/pdf", "application/vnd.ms-excel"];
 
 const parseVersionDate = (value: string) => {
   const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -288,14 +280,27 @@ export function UploadDocumentForm() {
           );
           return;
         }
-        const nextVersions = actionResult.results.flatMap((result) =>
+        const pending = reconcilePartyRetry(
+          partySelections,
+          current,
+          retrySourcePages,
+          actionResult.results.slice(1),
+        );
+        const retried = await retryOtherPendingInvoices(pending, current.file, uploadDocuments);
+        const completed = combineUploadResults([actionResult, retried.actionResult]);
+        const nextVersions = completed.results.flatMap((result) =>
           result.versionSelection ? [result.versionSelection] : [],
         );
         if (nextVersions.length > 0) setVersionSelections((queue) => [...queue, ...nextVersions]);
-        setResult(formatActionResult(actionResult));
-        setPartySelections((queue) =>
-          reconcilePartyRetry(queue, current, retrySourcePages, actionResult.results.slice(1)),
-        );
+        const formatted = formatActionResult(completed);
+        const requestError = retried.requestFailedFile
+          ? `${retried.requestFailedFile}: ${t("messages.requestFailed")}`
+          : null;
+        setResult({
+          ...formatted,
+          error: [formatted.error, requestError].filter(Boolean).join("\n") || null,
+        });
+        setPartySelections(retried.partySelections);
         setPartyDialogVersion((version) => version + 1);
         router.refresh();
       } catch {
@@ -352,7 +357,7 @@ export function UploadDocumentForm() {
   return (
     <Form {...form}>
       <form
-        className="grid gap-4"
+        className="grid min-w-0 gap-4"
         onSubmit={(event) => {
           event.preventDefault();
           return onSubmit();
@@ -362,7 +367,7 @@ export function UploadDocumentForm() {
           control={form.control}
           name="document"
           render={() => (
-            <FormItem>
+            <FormItem className="min-w-0">
               <FormLabel>{t("pdfLabel")}</FormLabel>
               <FormControl>
                 <FileDropzone
@@ -406,27 +411,23 @@ export function UploadDocumentForm() {
                   }}
                 />
               </FormControl>
-              <FormDescription>{t("dropzoneBody")}</FormDescription>
-              <FormMessage>{result.error}</FormMessage>
+              <FormDescription className="sr-only">{t("dropzoneBody")}</FormDescription>
+              <FormMessage role="alert" className="whitespace-pre-line wrap-anywhere">
+                {result.error}
+              </FormMessage>
             </FormItem>
           )}
         />
 
         {result.success ? (
-          <p className="whitespace-pre-line text-sm text-[color:var(--success)]">
+          <output className="whitespace-pre-line wrap-anywhere text-sm text-[color:var(--success)]">
             {result.success}
-          </p>
-        ) : null}
-
-        {result.error ? (
-          <p className="whitespace-pre-line text-sm text-[color:var(--destructive)]">
-            {result.error}
-          </p>
+          </output>
         ) : null}
 
         {uploadProgress ? (
           <output aria-live="polite" className="grid gap-1 text-sm">
-            <span className="break-all">
+            <span className="wrap-anywhere">
               {t("processingFile", {
                 current: uploadProgress.current,
                 total: uploadProgress.total,
@@ -436,7 +437,11 @@ export function UploadDocumentForm() {
             <span className="muted">{t("scannedFilesHint")}</span>
           </output>
         ) : null}
-        <Button disabled={busy || partySelections.length > 0} type="submit">
+        <Button
+          className="h-auto min-h-11 whitespace-normal"
+          disabled={busy || partySelections.length > 0}
+          type="submit"
+        >
           {busy ? <LoaderCircle className="animate-spin" /> : null}
           {busy ? t("pending") : t("submit")}
         </Button>
@@ -448,7 +453,7 @@ export function UploadDocumentForm() {
           fileName={currentPartySelection.fileName}
           pending={busy}
           error={partyError}
-          retryRelated={retrySourcePages.length > 0}
+          retryRelated={partySelections.length > 1}
           onConfirm={confirmParties}
           onCancel={() => {
             setPartySelections((queue) => queue.slice(1));
@@ -458,7 +463,7 @@ export function UploadDocumentForm() {
         />
       ) : null}
       <AlertDialog open={currentVersionSelection !== null && partySelections.length === 0}>
-        <AlertDialogContent className="max-w-3xl rounded-[28px] border-[color:var(--line)] bg-[color:var(--panel-strong)] shadow-[var(--shadow)]">
+        <AlertDialogContent className="rounded-3xl border-[color:var(--line)] bg-[color:var(--panel-strong)] shadow-[var(--shadow)] sm:rounded-[28px] data-[size=default]:sm:max-w-3xl">
           <AlertDialogHeader className="place-items-start text-left">
             <AlertDialogTitle className="font-[var(--font-display)] text-[1.7rem] leading-tight tracking-[-0.03em] text-[color:var(--ink)]">
               {t("versionSelection.title")}
@@ -468,7 +473,7 @@ export function UploadDocumentForm() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           {currentVersionSelection ? (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
               {[
                 { key: "previous", version: currentVersionSelection.previous },
                 { key: "uploaded", version: currentVersionSelection.uploaded },
@@ -477,25 +482,27 @@ export function UploadDocumentForm() {
 
                 return (
                   <section
-                    className="flex h-full flex-col rounded-2xl border border-[color:var(--line)] bg-[color:var(--panel)] p-4"
+                    className="flex min-w-0 flex-col rounded-2xl border border-[color:var(--line)] bg-[color:var(--panel)] p-3 wrap-anywhere sm:p-4"
                     key={key}
                   >
                     <strong>{t(`versionSelection.${key}Title`)}</strong>
                     <div
-                      className="mt-2 min-h-10 break-words text-xs text-[color:var(--ink-soft)]"
+                      className="mt-1 text-xs text-[color:var(--ink-soft)] sm:mt-2"
                       title={summary.sourceFileName}
                     >
                       {t("versionSelection.fileName", { value: summary.sourceFileName })}
                     </div>
-                    <div className="grid gap-2 pt-6 text-sm text-[color:var(--ink-soft)]">
+                    <div className="grid gap-1 pt-3 text-sm text-[color:var(--ink-soft)] sm:gap-2">
                       <div>{t("versionSelection.number", { value: summary.documentNumber })}</div>
                       <div>{t("versionSelection.date", { value: summary.documentDate })}</div>
                       <div>{t("versionSelection.supplier", { value: summary.supplierName })}</div>
                       <div>{t("versionSelection.recipient", { value: summary.recipientName })}</div>
                     </div>
-                    <div className="mt-6 font-semibold tabular-nums">{summary.amount}</div>
+                    <div className="mt-3 mb-3 font-semibold tabular-nums sm:mt-4">
+                      {summary.amount}
+                    </div>
                     <Button
-                      className="mt-auto translate-y-2"
+                      className="mt-auto h-auto min-h-11 whitespace-normal"
                       disabled={isPending}
                       onClick={() => selectVersion(version.id)}
                       type="button"

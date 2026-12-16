@@ -64,17 +64,17 @@ export function PartyChoiceDialog({
   });
   return (
     <AlertDialog open>
-      <AlertDialogContent className="max-h-[90vh] overflow-auto sm:max-w-xl">
-        <AlertDialogHeader>
+      <AlertDialogContent className="data-[size=default]:sm:max-w-xl">
+        <AlertDialogHeader className="place-items-start text-left">
           <AlertDialogTitle>{t("confirmTitle")}</AlertDialogTitle>
-          <AlertDialogDescription>
+          <AlertDialogDescription className="wrap-anywhere">
             {t("confirmDescription", { file: fileName })}
             {retryRelated ? ` ${t("retryRelatedHint")}` : null}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <Form {...form}>
           <form
-            className="grid gap-5"
+            className="grid min-w-0 gap-4 sm:gap-5"
             onSubmit={form.handleSubmit((values) => {
               const choices: PartyChoices = {};
               for (const question of selection.questions) {
@@ -88,12 +88,15 @@ export function PartyChoiceDialog({
             })}
           >
             {selection.questions.map((question) => (
-              <section className="grid gap-3 rounded-xl border p-4" key={question.role}>
+              <section
+                className="grid min-w-0 gap-3 rounded-xl border p-3 sm:p-4"
+                key={question.role}
+              >
                 <div>
                   <strong>{t(question.role)}</strong>
-                  <p className="break-words text-sm">{question.sourceName}</p>
+                  <p className="wrap-anywhere text-sm">{question.sourceName}</p>
                   {question.sourceTaxId ? (
-                    <p className="text-sm text-muted-foreground">
+                    <p className="wrap-anywhere text-sm text-muted-foreground">
                       {t("taxId")}: {question.sourceTaxId}
                     </p>
                   ) : null}
@@ -102,7 +105,7 @@ export function PartyChoiceDialog({
                   control={form.control}
                   name={`${question.role}Selection`}
                   render={({ field }) => (
-                    <FormItem>
+                    <FormItem className="min-w-0">
                       <FormLabel>{t("choose")}</FormLabel>
                       <Select disabled={pending} onValueChange={field.onChange} value={field.value}>
                         <FormControl>
@@ -129,7 +132,7 @@ export function PartyChoiceDialog({
                     control={form.control}
                     name={`${question.role}Name`}
                     render={({ field }) => (
-                      <FormItem>
+                      <FormItem className="min-w-0">
                         <FormLabel>{t("name")}</FormLabel>
                         <FormControl>
                           <Input disabled={pending} {...field} />
@@ -147,11 +150,21 @@ export function PartyChoiceDialog({
                 {error}
               </p>
             ) : null}
-            <div className="flex justify-end gap-2">
-              <Button disabled={pending} variant="outline" type="button" onClick={onCancel}>
+            <div className="grid gap-2 sm:flex sm:flex-wrap sm:justify-end">
+              <Button
+                className="h-auto min-h-11 whitespace-normal"
+                disabled={pending}
+                variant="outline"
+                type="button"
+                onClick={onCancel}
+              >
                 {t("cancelUpload")}
               </Button>
-              <Button disabled={pending} type="submit">
+              <Button
+                className="h-auto min-h-11 whitespace-normal"
+                disabled={pending}
+                type="submit"
+              >
                 {pending ? t("pending") : t("confirm")}
               </Button>
             </div>

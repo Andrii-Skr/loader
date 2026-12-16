@@ -23,6 +23,35 @@ export type ExternalIssuePairRecord = {
   externalIssueNumber: string;
 };
 
+export const getEditionReceiptIssues = async (editionIds: number[]) => {
+  if (editionIds.length === 0) return [];
+
+  const schemaSql = quoteSchemaIdentifier(getExternalEditionSchema());
+  const result = await pool.query<ExternalIssuePairRecord>({
+    text: `
+      SELECT
+        received."КодИздания" AS "externalEditionId",
+        edition."Издание" AS "externalEditionName",
+        issue."КодНомера" AS "externalIssueId",
+        issue."Номер" AS "externalIssueNumber"
+      FROM (
+        SELECT goods."КодИздания", goods."КодНомера", MAX(goods."Период_temp") AS latest_period
+        FROM ${schemaSql}."ПриходТовар" goods
+        WHERE goods."КодИздания" = ANY($1::int[])
+        GROUP BY goods."КодИздания", goods."КодНомера"
+      ) received
+      JOIN ${schemaSql}."Издание" edition ON edition."КодИздания" = received."КодИздания"
+      JOIN ${schemaSql}."Номер_Издания" issue ON issue."КодНомера" = received."КодНомера"
+      WHERE issue."Номер" IS NOT NULL
+      ORDER BY received."КодИздания", received.latest_period DESC NULLS LAST, issue."КодНомера" DESC
+    `,
+    values: [editionIds],
+    query_timeout: 10_000,
+  });
+
+  return result.rows;
+};
+
 type ExactCountRecord = {
   key: string;
   count: number;

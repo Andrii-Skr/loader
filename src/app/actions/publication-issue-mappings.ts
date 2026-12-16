@@ -8,6 +8,11 @@ import { type AppLocale, routing } from "@/i18n/routing";
 import { prisma } from "@/lib/prisma";
 import { calculateAllocationAmounts } from "@/lib/publication-mappings/calculations";
 import {
+  expectedIssueDocumentWhere,
+  saveExpectedIssueForLine,
+} from "@/lib/publication-mappings/expected-issues";
+import {
+  getEditionReceiptIssues,
   getExternalIssuePairsByIds,
   searchExternalEditions,
   searchExternalIssueNumbersByEdition,
@@ -16,7 +21,13 @@ import { unitPriceSchema } from "@/lib/publication-mappings/price";
 import { quantitySchema } from "@/lib/publication-mappings/quantity";
 import { getPublicationIssueOccurrences } from "@/lib/publication-mappings/queries";
 import {
+  createExpectedIssueNumber,
+  findReceiptIssueCandidates,
+  resolveReceiptIssueNumber,
+} from "@/lib/publication-mappings/receipt-issue";
+import {
   applyPublicationMappingReplacements,
+  getInitialIssueNumberOptions,
   preparePublicationMappingReplacement,
   searchIssueNumberCandidates,
   searchPublicationCandidates,
@@ -25,6 +36,7 @@ import { runMappingTransaction } from "@/lib/publication-mappings/transaction";
 import type {
   DocumentExternalMatchDetailDto,
   DocumentIssueMatchDto,
+  ExpectedIssueSuggestion,
   IssueNumberCandidateDto,
   PublicationCandidateDto,
   PublicationIssueDocumentOccurrence,
@@ -35,8 +47,10 @@ import { type AppActionSchema, appAction } from "@/utils/appAction";
 
 const searchCandidatesSchema = z.object({
   publicationIssueId: z.number().int().positive(),
+  documentId: z.number().int().positive().optional(),
   locale: z.string(),
   externalEditionId: z.number().int().positive().optional(),
+  includeExpected: z.boolean().optional(),
   query: z.string().max(160).optional(),
 });
 
@@ -89,6 +103,12 @@ const saveRegistrySchema: z.ZodType<SavePublicationIssueMappingRegistryInput> = 
     z.object({
       publicationIssueId: z.number().int().positive(),
       documentId: z.number().int().positive().optional(),
+      expectedIssue: z
+        .object({
+          externalEditionId: z.number().int().positive(),
+          templateIssueId: z.number().int().positive(),
+        })
+        .optional(),
       matchedIssue: z
         .object({
           externalEditionId: z.number().int().positive(),
@@ -128,6 +148,7 @@ export type SearchPublicationCandidatesResult = {
 export type SearchIssueNumberCandidatesResult = {
   errorKey: SharedErrorKey | null;
   candidates: IssueNumberCandidateDto[];
+  suggestion?: ExpectedIssueSuggestion;
 };
 
 export type SavePublicationIssueMappingRegistryResult = {
@@ -335,14 +356,23 @@ export const searchIssueNumberMappingCandidates = async (
         };
       }
 
-      return {
-        errorKey: null,
-        candidates: await searchIssueNumberCandidates({
-          publicationIssueId: parsedInput.publicationIssueId,
-          externalEditionId: parsedInput.externalEditionId,
-          query: parsedInput.query,
-        }),
-      };
+      const { publicationIssueId, documentId, externalEditionId, query, includeExpected } =
+        parsedInput;
+      if (externalEditionId && includeExpected && !query?.trim()) {
+        const options = await getInitialIssueNumberOptions({
+          publicationIssueId,
+          externalEditionId,
+          documentId,
+        });
+        return { errorKey: null, ...options };
+      }
+
+      const candidates = await searchIssueNumberCandidates({
+        publicationIssueId,
+        externalEditionId,
+        query,
+      });
+      return { errorKey: null, candidates };
     },
     {
       schema: searchCandidatesSchema,
@@ -368,6 +398,15 @@ export const savePublicationIssueMappingRegistry = async (
         };
       }
 
+      const expectedEditionIds = new Set<number>();
+      for (const issueMatch of parsedInput.issueMatches) {
+        if (!issueMatch.expectedIssue) continue;
+        if (issueMatch.matchedIssue || issueMatch.matchDetails?.length) {
+          return { errorKey: "validationFailed" };
+        }
+        expectedEditionIds.add(issueMatch.expectedIssue.externalEditionId);
+      }
+
       const issueMatchDetails = parsedInput.issueMatches.flatMap(
         (issueMatch) => issueMatch.matchDetails ?? [],
       );
@@ -386,7 +425,7 @@ export const savePublicationIssueMappingRegistry = async (
           externalIssueId: detail.externalIssueId as number,
         })),
       ]);
-      const [canonicalPairsByKey, preparedPublicationMappings] = await Promise.all([
+      const [canonicalPairsByKey, preparedPublicationMappings, receiptHistory] = await Promise.all([
         getCanonicalExternalIssuePairs(issuePairs),
         Promise.all(
           parsedInput.publicationSelections.map((selection) =>
@@ -398,6 +437,9 @@ export const savePublicationIssueMappingRegistry = async (
             }),
           ),
         ),
+        expectedEditionIds.size > 0
+          ? getEditionReceiptIssues([...expectedEditionIds])
+          : Promise.resolve([]),
       ]);
       if (!canonicalPairsByKey) {
         return { errorKey: "validationFailed" };
@@ -433,6 +475,7 @@ export const savePublicationIssueMappingRegistry = async (
               }
             : null,
           matchDetails,
+          expectedIssue: issueMatch.expectedIssue,
         };
       });
 
@@ -457,17 +500,26 @@ export const savePublicationIssueMappingRegistry = async (
                       publicationIssueId: issueMatch.publicationIssueId,
                       ...(issueMatch.documentId
                         ? { documentId: issueMatch.documentId }
-                        : { document: { isCurrent: true, ocrDraft: { equals: Prisma.DbNull } } }),
+                        : {
+                            document: { isCurrent: true, ocrDraft: { equals: Prisma.DbNull } },
+                            expectedIssue: { is: null },
+                          }),
+                      ...(issueMatch.expectedIssue ? { document: expectedIssueDocumentWhere } : {}),
                     },
                     select: {
                       id: true,
+                      documentId: true,
+                      description: true,
                       quantity: true,
                       unitPrice: true,
                       lineBaseAmount: true,
                       lineVatAmount: true,
                       lineTotalAmount: true,
-                      document: { select: { currency: true } },
+                      document: {
+                        select: { currency: true, documentDate: true, documentContour: true },
+                      },
                       _count: { select: { externalMatches: true } },
+                      expectedIssue: { select: { specialDocumentId: true } },
                       externalMatches: {
                         orderBy: [{ isPrimary: "desc" }, { id: "asc" }],
                         select: {
@@ -480,6 +532,60 @@ export const savePublicationIssueMappingRegistry = async (
                     },
                   });
                   const providedDetails = issueMatch.matchDetails ?? [];
+                  let expected = null;
+                  if (
+                    issueMatch.expectedIssue &&
+                    specialDocuments.length === 0 &&
+                    issueMatch.documentId
+                  ) {
+                    return { ok: false as const };
+                  }
+                  if (issueMatch.expectedIssue && specialDocuments.length > 0) {
+                    const { externalEditionId, templateIssueId } = issueMatch.expectedIssue;
+                    const history = receiptHistory.filter(
+                      (receipt) => receipt.externalEditionId === externalEditionId,
+                    );
+                    const template = history.find(
+                      (receipt) => receipt.externalIssueId === templateIssueId,
+                    );
+                    const issue = await tx.publicationIssue.findUnique({
+                      where: { id: issueMatch.publicationIssueId },
+                      select: { issueNumber: { select: { canonicalValue: true } } },
+                    });
+                    if (!template || !issue) return { ok: false as const };
+
+                    const linesByDocument = new Map<number, typeof specialDocuments>();
+                    for (const line of specialDocuments) {
+                      const lines = linesByDocument.get(line.documentId);
+                      if (lines) lines.push(line);
+                      else linesByDocument.set(line.documentId, [line]);
+                    }
+
+                    expected = [];
+                    for (const lines of linesByDocument.values()) {
+                      const canonicalIssueNumber = resolveReceiptIssueNumber(
+                        issue.issueNumber.canonicalValue,
+                        lines,
+                        template.externalIssueNumber,
+                      );
+                      const expectedIssueNumber = createExpectedIssueNumber(
+                        canonicalIssueNumber,
+                        template.externalIssueNumber,
+                      );
+                      if (!expectedIssueNumber) return { ok: false as const };
+
+                      expected.push({
+                        expectation: {
+                          externalEditionId,
+                          externalEditionName: template.externalEditionName,
+                          canonicalIssueNumber,
+                          expectedIssueNumber,
+                        },
+                        candidates: findReceiptIssueCandidates(canonicalIssueNumber, history),
+                        lines: lines.filter((line) => line._count.externalMatches === 0),
+                      });
+                    }
+                  }
 
                   if (providedDetails.length > 0 && specialDocuments.length !== 1) {
                     return { ok: false as const };
@@ -571,13 +677,18 @@ export const savePublicationIssueMappingRegistry = async (
                           matchCount: documentDetails.length,
                         }),
                       ),
-                      specialDocumentIds:
-                        providedDetails.length > 0
+                      specialDocumentIds: expected
+                        ? []
+                        : providedDetails.length > 0
                           ? specialDocuments.map((row) => row.id)
                           : specialDocuments
                               .filter((row) => row._count.externalMatches === 0)
                               .map((row) => row.id),
                       preservedDocumentMatches,
+                      expected,
+                      resolvedExpectationIds: specialDocuments.flatMap((row) =>
+                        row.expectedIssue && detailPayloadByDocumentId.has(row.id) ? [row.id] : [],
+                      ),
                       writes,
                     };
                   } catch {
@@ -644,6 +755,22 @@ export const savePublicationIssueMappingRegistry = async (
                 externalMatchCount: preservedMatch.matchCount,
               },
             });
+          }
+
+          if (result.resolvedExpectationIds.length > 0) {
+            await tx.expectedPublicationIssue.deleteMany({
+              where: { specialDocumentId: { in: result.resolvedExpectationIds } },
+            });
+          }
+          for (const { lines, expectation, candidates } of result.expected ?? []) {
+            for (const line of lines) {
+              await saveExpectedIssueForLine({
+                tx,
+                line,
+                expectation,
+                candidates,
+              });
+            }
           }
         }
         return true;
@@ -889,6 +1016,9 @@ export const saveDocumentLineAllocations = async (
         for (const payload of payloads) {
           const primary = payload.details[0];
           await tx.specialDocumentExternalMatch.deleteMany({
+            where: { specialDocumentId: payload.specialDocumentId },
+          });
+          await tx.expectedPublicationIssue.deleteMany({
             where: { specialDocumentId: payload.specialDocumentId },
           });
           if (payload.details.length > 0) {

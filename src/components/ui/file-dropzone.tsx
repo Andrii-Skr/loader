@@ -44,7 +44,7 @@ const FileDropzone = React.forwardRef<HTMLInputElement, FileDropzoneProps>(
         <input
           ref={ref}
           id={id}
-          className="sr-only"
+          className="peer sr-only"
           type="file"
           onChange={(event) => {
             const files = Array.from(event.target.files ?? []);
@@ -55,7 +55,7 @@ const FileDropzone = React.forwardRef<HTMLInputElement, FileDropzoneProps>(
         />
         <label
           className={cn(
-            "grid cursor-pointer grid-cols-[auto_1fr] items-center gap-4 rounded-[24px] border-[1.5px] border-dashed border-[color:var(--line)] bg-[color:var(--panel-strong)] p-[22px] transition-[transform,border-color,background,box-shadow] duration-150 hover:-translate-y-px hover:border-[rgba(177,74,47,0.45)] hover:bg-[color:var(--panel)] hover:shadow-[0_18px_44px_rgba(32,22,12,0.1)]",
+            "grid min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-[24px] border-[1.5px] border-dashed border-[color:var(--line)] bg-[color:var(--panel-strong)] p-3.5 transition-[transform,border-color,background,box-shadow] duration-150 peer-focus-visible:ring-2 peer-focus-visible:ring-[color:var(--accent)] hover:-translate-y-px hover:border-[rgba(177,74,47,0.45)] hover:bg-[color:var(--panel)] hover:shadow-[0_18px_44px_rgba(32,22,12,0.1)] motion-reduce:transition-none motion-reduce:hover:translate-y-0 sm:gap-4 sm:p-[22px]",
             active &&
               "-translate-y-px border-[rgba(177,74,47,0.45)] bg-[color:var(--panel)] shadow-[0_18px_44px_rgba(32,22,12,0.1)]",
           )}
@@ -69,10 +69,10 @@ const FileDropzone = React.forwardRef<HTMLInputElement, FileDropzoneProps>(
             onDrop?.(event);
           }}
         >
-          <span className="grid size-[52px] place-items-center rounded-[18px] bg-[rgba(177,74,47,0.14)] text-[color:var(--accent-strong)]">
-            <FileUp size={24} />
+          <span className="grid size-10 place-items-center rounded-[14px] bg-[rgba(177,74,47,0.14)] text-[color:var(--accent-strong)] sm:size-[52px] sm:rounded-[18px]">
+            <FileUp aria-hidden="true" className="size-5 sm:size-6" />
           </span>
-          <span className="grid gap-1">
+          <span className="grid min-w-0 gap-1 break-words">
             <strong className="text-[color:var(--ink)]">{title}</strong>
             <span className="text-sm text-[color:var(--ink-soft)]">{description}</span>
             <span className="text-[0.92rem] text-[color:var(--accent-strong)]">{hint}</span>

@@ -10,7 +10,7 @@ const prepareInvoiceFilesMock = vi.hoisted(() => vi.fn());
 const resolvePartiesMock = vi.hoisted(() => vi.fn());
 const authMock = vi.hoisted(() => vi.fn());
 const saveUploadedFileMock = vi.hoisted(() => vi.fn());
-const extractPdfTextMock = vi.hoisted(() => vi.fn());
+const extractVisiblePdfTextMock = vi.hoisted(() => vi.fn());
 const detectAndParseDocumentMock = vi.hoisted(() => vi.fn());
 const ingestInvoiceDocumentMock = vi.hoisted(() => vi.fn());
 const ingestVatInvoiceMock = vi.hoisted(() => vi.fn());
@@ -64,7 +64,7 @@ vi.mock("@/lib/pdf/extract-pdf-text", () => ({
       super(detail ?? code);
     }
   },
-  extractPdfText: extractPdfTextMock,
+  extractVisiblePdfText: extractVisiblePdfTextMock,
 }));
 
 vi.mock("@/lib/pdf/parser", async () => {
@@ -145,7 +145,7 @@ describe("uploadInvoice", () => {
     }));
     authMock.mockReset();
     saveUploadedFileMock.mockReset();
-    extractPdfTextMock.mockReset();
+    extractVisiblePdfTextMock.mockReset();
     detectAndParseDocumentMock.mockReset();
     ingestInvoiceDocumentMock.mockReset();
     ingestVatInvoiceMock.mockReset();
@@ -184,7 +184,7 @@ describe("uploadInvoice", () => {
     prismaState.userFindUnique.mockResolvedValue({ id: 7 });
     saveUploadedFileMock.mockResolvedValue("/tmp/doc.pdf");
     readFileMock.mockResolvedValue(Buffer.from("pdf"));
-    extractPdfTextMock.mockResolvedValue("pdf text");
+    extractVisiblePdfTextMock.mockResolvedValue("pdf text");
     prismaState.supplierFindUnique.mockResolvedValue({ id: 101 });
     prismaState.supplierFindFirst.mockResolvedValue(null);
     prismaState.supplierFindMany.mockResolvedValue([]);
@@ -277,6 +277,21 @@ describe("uploadInvoice", () => {
     expect(prepareInvoiceFilesMock).not.toHaveBeenCalled();
   });
 
+  it("asks for a text PDF without storing a scan", async () => {
+    const { PdfExtractionError } = await import("@/lib/pdf/extract-pdf-text");
+    prepareInvoiceFilesMock.mockRejectedValue(
+      new PdfExtractionError("pdfHasNoTextLayer", "Text required"),
+    );
+    const data = new FormData();
+    data.append("document", new File(["%PDF-1.7"], "scan.pdf"));
+
+    const result = await uploadInvoice(data);
+
+    expect(result).toMatchObject({ failedCount: 1, results: [{ errorKey: "pdfHasNoTextLayer" }] });
+    expect(saveUploadedFileMock).not.toHaveBeenCalled();
+    expect(prismaState.documentCreate).not.toHaveBeenCalled();
+  });
+
   it.each([1, 2] as const)(
     "keeps extraction disagreement in review when persisting document type %s",
     async (documentTypeId) => {
@@ -343,7 +358,7 @@ describe("uploadInvoice", () => {
 
       expect(result.successCount).toBe(1);
       expect(result.results[0]).toMatchObject({ errorKey: null, reviewRequired: true });
-      expect(extractPdfTextMock).not.toHaveBeenCalled();
+      expect(extractVisiblePdfTextMock).not.toHaveBeenCalled();
       expect(detectAndParseDocumentMock).toHaveBeenCalledWith("Rust OCR text");
       if (documentTypeId === 1) {
         expect(ingestVatInvoiceMock).toHaveBeenCalledWith(

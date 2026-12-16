@@ -1,5 +1,6 @@
-import { DocumentStatus, TaxCoverageStatus } from "@/generated/prisma/client";
+import { DocumentStatus, Prisma, TaxCoverageStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { runMappingTransaction } from "@/lib/publication-mappings/transaction";
 import { refreshInvoiceTaxFlag } from "./tax-coverage";
 
 const INVOICE_DOCUMENT_TYPE_ID = 2;
@@ -131,13 +132,6 @@ export const selectInvoiceDocumentVersion = async ({ documentId }: { documentId:
   return { taxInvoiceDocumentIds };
 };
 
-type ReusableDocumentIssueMatch = {
-  externalEditionId: number;
-  externalEditionName: string;
-  externalIssueId: number;
-  externalIssueNumber: string;
-};
-
 export const copyDocumentIssueMappings = async ({
   sourceDocumentId,
   targetDocumentId,
@@ -148,11 +142,20 @@ export const copyDocumentIssueMappings = async ({
   const sourceLines = await prisma.specialDocument.findMany({
     where: {
       documentId: sourceDocumentId,
-      publicationIssueConfirmedAt: { not: null },
       publicationIssueId: { not: null },
+      OR: [{ publicationIssueConfirmedAt: { not: null } }, { expectedIssue: { isNot: null } }],
     },
     select: {
       publicationIssueId: true,
+      expectedIssue: {
+        select: {
+          externalEditionId: true,
+          externalEditionName: true,
+          canonicalIssueNumber: true,
+          expectedIssueNumber: true,
+          receiptCandidates: true,
+        },
+      },
       _count: {
         select: {
           externalMatches: true,
@@ -174,117 +177,134 @@ export const copyDocumentIssueMappings = async ({
     },
   });
 
-  const matchesByPublicationIssueId = new Map<number, ReusableDocumentIssueMatch>();
+  type IssueMatch = {
+    externalEditionId: number;
+    externalEditionName: string;
+    externalIssueId: number;
+    externalIssueNumber: string;
+  };
+  type Expectation = NonNullable<(typeof sourceLines)[number]["expectedIssue"]>;
+  type Selection = { key: string } & (
+    | { match: IssueMatch; expectation?: never }
+    | { match?: never; expectation: Expectation }
+  );
+  const selections = new Map<number, Selection>();
   const ambiguousPublicationIssueIds = new Set<number>();
 
   for (const line of sourceLines) {
+    const issueId = line.publicationIssueId;
+    if (issueId === null || ambiguousPublicationIssueIds.has(issueId)) continue;
+
     const match = line.externalMatches[0];
-
-    if (
-      line.publicationIssueId === null ||
-      ambiguousPublicationIssueIds.has(line.publicationIssueId)
+    let next: Selection | undefined;
+    if (line.expectedIssue && line._count.externalMatches === 0) {
+      const { externalEditionId, canonicalIssueNumber, expectedIssueNumber } = line.expectedIssue;
+      next = {
+        key: JSON.stringify([
+          "expected",
+          externalEditionId,
+          canonicalIssueNumber,
+          expectedIssueNumber,
+        ]),
+        expectation: { ...line.expectedIssue },
+      };
+    } else if (
+      line._count.externalMatches === 1 &&
+      line.externalMatches.length === 1 &&
+      match?.externalIssueId != null &&
+      match.externalIssueNumber != null
     ) {
-      continue;
+      next = {
+        key: JSON.stringify(["confirmed", match.externalEditionId, match.externalIssueId]),
+        match: {
+          ...match,
+          externalIssueId: match.externalIssueId,
+          externalIssueNumber: match.externalIssueNumber,
+        },
+      };
     }
 
-    if (
-      // A split allocation cannot safely follow a revised invoice: its quantities and amounts
-      // may have changed. Preserve only an unambiguous one-to-one issue selection.
-      line._count.externalMatches !== 1 ||
-      line.externalMatches.length !== 1 ||
-      !match ||
-      match.externalIssueId === null ||
-      match.externalIssueNumber === null
-    ) {
-      matchesByPublicationIssueId.delete(line.publicationIssueId);
-      ambiguousPublicationIssueIds.add(line.publicationIssueId);
+    const previous = selections.get(issueId);
+    // Split allocations and conflicting choices cannot safely follow a revised invoice.
+    if (!next || (previous && previous.key !== next.key)) {
+      selections.delete(issueId);
+      ambiguousPublicationIssueIds.add(issueId);
       continue;
     }
-
-    const previous = matchesByPublicationIssueId.get(line.publicationIssueId);
-    const next = {
-      externalEditionId: match.externalEditionId,
-      externalEditionName: match.externalEditionName,
-      externalIssueId: match.externalIssueId,
-      externalIssueNumber: match.externalIssueNumber,
-    };
-
     if (
-      previous &&
-      (previous.externalEditionId !== next.externalEditionId ||
-        previous.externalIssueId !== next.externalIssueId)
+      previous?.expectation &&
+      next.expectation &&
+      JSON.stringify(previous.expectation.receiptCandidates) !==
+        JSON.stringify(next.expectation.receiptCandidates)
     ) {
-      matchesByPublicationIssueId.delete(line.publicationIssueId);
-      ambiguousPublicationIssueIds.add(line.publicationIssueId);
-      continue;
+      next.expectation.receiptCandidates = null;
     }
-
-    matchesByPublicationIssueId.set(line.publicationIssueId, next);
+    selections.set(issueId, next);
   }
 
-  if (matchesByPublicationIssueId.size === 0) {
-    return 0;
-  }
+  if (selections.size === 0) return 0;
 
-  const targetLines = await prisma.specialDocument.findMany({
-    where: {
-      documentId: targetDocumentId,
-      publicationIssueId: { in: Array.from(matchesByPublicationIssueId.keys()) },
-      externalMatches: { none: {} },
-    },
-    select: {
-      id: true,
-      publicationIssueId: true,
-      quantity: true,
-      unitPrice: true,
-      lineBaseAmount: true,
-      lineVatAmount: true,
-      lineTotalAmount: true,
-      document: { select: { currency: true } },
-    },
+  return runMappingTransaction(async (tx) => {
+    const targetLines = await tx.specialDocument.findMany({
+      where: {
+        documentId: targetDocumentId,
+        publicationIssueId: { in: [...selections.keys()] },
+        externalMatches: { none: {} },
+        expectedIssue: { is: null },
+      },
+      select: {
+        id: true,
+        publicationIssueId: true,
+        quantity: true,
+        unitPrice: true,
+        lineBaseAmount: true,
+        lineVatAmount: true,
+        lineTotalAmount: true,
+        document: { select: { currency: true } },
+      },
+    });
+
+    for (const line of targetLines) {
+      if (line.publicationIssueId === null) continue;
+
+      const selection = selections.get(line.publicationIssueId);
+      if (selection?.expectation) {
+        await tx.expectedPublicationIssue.create({
+          data: {
+            specialDocumentId: line.id,
+            ...selection.expectation,
+            receiptCandidates: selection.expectation.receiptCandidates ?? Prisma.DbNull,
+          },
+        });
+      }
+      if (selection?.match) {
+        const { match } = selection;
+        await tx.specialDocumentExternalMatch.create({
+          data: {
+            specialDocumentId: line.id,
+            ...match,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+            lineBaseAmount: line.lineBaseAmount,
+            lineVatAmount: line.lineVatAmount,
+            lineTotalAmount: line.lineTotalAmount,
+            currency: line.document.currency,
+            isPrimary: true,
+          },
+        });
+        await tx.specialDocument.update({
+          where: { id: line.id },
+          data: {
+            publicationIssueConfirmedAt: new Date(),
+            matchedExternalEditionId: match.externalEditionId,
+            matchedExternalIssueId: match.externalIssueId,
+            matchedExternalIssueNumber: match.externalIssueNumber,
+            externalMatchCount: 1,
+            hasMultipleExternalMatches: false,
+          },
+        });
+      }
+    }
+    return targetLines.length;
   });
-
-  await prisma.$transaction(async (tx) => {
-    await Promise.all(
-      targetLines.flatMap((line) => {
-        const match =
-          line.publicationIssueId === null
-            ? undefined
-            : matchesByPublicationIssueId.get(line.publicationIssueId);
-
-        if (!match) {
-          return [];
-        }
-
-        return [
-          tx.specialDocumentExternalMatch.create({
-            data: {
-              specialDocumentId: line.id,
-              ...match,
-              quantity: line.quantity,
-              unitPrice: line.unitPrice,
-              lineBaseAmount: line.lineBaseAmount,
-              lineVatAmount: line.lineVatAmount,
-              lineTotalAmount: line.lineTotalAmount,
-              currency: line.document.currency,
-              isPrimary: true,
-            },
-          }),
-          tx.specialDocument.update({
-            where: { id: line.id },
-            data: {
-              publicationIssueConfirmedAt: new Date(),
-              matchedExternalEditionId: match.externalEditionId,
-              matchedExternalIssueId: match.externalIssueId,
-              matchedExternalIssueNumber: match.externalIssueNumber,
-              externalMatchCount: 1,
-              hasMultipleExternalMatches: false,
-            },
-          }),
-        ];
-      }),
-    );
-  });
-
-  return targetLines.length;
 };

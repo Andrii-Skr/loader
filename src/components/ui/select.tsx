@@ -18,7 +18,7 @@ function SelectTrigger({
   return (
     <SelectPrimitive.Trigger
       className={cn(
-        "flex h-12 w-full items-center justify-between rounded-[18px] border border-[color:var(--line)] bg-[color:var(--panel-strong)] px-4 py-3 text-left text-sm text-[color:var(--ink)] outline-none transition-colors focus-visible:border-[color:var(--accent)] disabled:cursor-not-allowed disabled:opacity-50",
+        "flex h-12 w-full min-w-0 items-center justify-between gap-2 rounded-[18px] border border-[color:var(--line)] bg-[color:var(--panel-strong)] px-4 py-3 text-left text-sm text-[color:var(--ink)] outline-none transition-colors focus-visible:border-[color:var(--accent)] disabled:cursor-not-allowed disabled:opacity-50 [&>[data-slot=select-value]]:truncate",
         className,
       )}
       data-slot="select-trigger"
@@ -26,7 +26,7 @@ function SelectTrigger({
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <ChevronDown className="size-4 opacity-70" />
+        <ChevronDown className="size-4 shrink-0 opacity-70" />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );
@@ -46,8 +46,9 @@ function SelectContent({
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
         className={cn(
-          "z-50 max-h-80 min-w-[8rem] overflow-hidden rounded-[20px] border border-[color:var(--line)] bg-[color:var(--panel-strong)] shadow-[var(--shadow)]",
-          position === "popper" && "w-[var(--radix-select-trigger-width)]",
+          "z-50 max-h-80 min-w-[8rem] max-w-[calc(100dvw-1.5rem)] overflow-hidden rounded-[20px] border border-[color:var(--line)] bg-[color:var(--panel-strong)] shadow-[var(--shadow)]",
+          position === "popper" &&
+            "max-h-[min(20rem,var(--radix-select-content-available-height))] w-[var(--radix-select-trigger-width)]",
           className,
         )}
         data-slot="select-content"
@@ -57,7 +58,9 @@ function SelectContent({
         <SelectPrimitive.ScrollUpButton className="flex h-8 items-center justify-center">
           <ChevronUp className="size-4" />
         </SelectPrimitive.ScrollUpButton>
-        <SelectPrimitive.Viewport className="p-1">{children}</SelectPrimitive.Viewport>
+        <SelectPrimitive.Viewport className="overscroll-contain p-1">
+          {children}
+        </SelectPrimitive.Viewport>
         <SelectPrimitive.ScrollDownButton className="flex h-8 items-center justify-center">
           <ChevronDown className="size-4" />
         </SelectPrimitive.ScrollDownButton>
@@ -80,7 +83,9 @@ function SelectItem({
       data-slot="select-item"
       {...props}
     >
-      <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+      <SelectPrimitive.ItemText className="min-w-0 break-words">
+        {children}
+      </SelectPrimitive.ItemText>
       <span className="absolute right-3 flex size-4 items-center justify-center">
         <SelectPrimitive.ItemIndicator>
           <Check className="size-4" />

@@ -29,28 +29,28 @@ an existing `PostgreSQL` database.
 - Local runtime config is expected in `.env.local`.
 - Prisma CLI is configured via `prisma.config.ts` and generates the client into `src/generated/prisma`.
 
-## Import invoices with Rust OCR
+## Import invoices
 
-Use the dashboard upload form to add PDF, PNG, JPEG or XLS files up to 9 MiB each. Local
-development uses Rust OCR by default for PDFs and images. Loader saves the original, retains
-the table rows it finds even when the invoice header is unreadable, and marks the document
-**Needs review**. The document and review pages show these rows. Unresolved numeric cells
-remain blank in the review form. Calculated values are labeled and the original row text is
-available for comparison. XLS uses the spreadsheet parser. When Rust recognizes a new version
-of an existing document, Loader asks which version to keep active.
+Upload a text-based PDF or XLS in the dashboard. The application reads the PDF text layer and
+asks for a text-based PDF when the file has scanned pages. OCR is paused for uploads and previews.
+The [OCR setup instructions](ocr/README.md) cover the standalone recognition tools.
 
-Scanned invoices can resolve a counterparty from a unique directory name or known alias if
-its tax ID is missing or unreadable. A readable conflicting tax ID or branch code prevents
-the name match. Loader checks publication titles and issues against the configured external
-catalogue. An unavailable catalogue leaves the OCR rows available for review.
+If a counterparty needs confirmation, the upload form opens the directory selection. After
+confirmation, Loader rechecks the other invoices awaiting confirmation in the same PDF.
+When a Russian PDF packet includes a payment invoice and supporting documents, Loader keeps the
+payment invoice pages and their continuations. XLS files use the spreadsheet parser.
 
-After a counterparty is confirmed, Loader rechecks the remaining invoices awaiting confirmation
-in the same PDF. Invoices whose counterparties still cannot be matched get their own prompt.
+## Rust OCR setup
 
-When a Russian PDF packet contains a payment invoice and clearly identifiable supporting
-documents (such as a UPD, tax invoice, waybill or bank payment order), Rust import keeps the
-payment invoice pages and their continuations. A PDF with no payment invoice follows the
-normal document detection flow.
+The steps below apply when OCR is enabled. Scanned invoices can resolve a counterparty from a unique
+directory name or known alias if its tax ID is missing or unreadable. A readable conflicting tax ID
+or branch code prevents the name match. Loader checks publication titles and issues against the
+configured external catalogue. An unavailable catalogue leaves the OCR rows available for review.
+
+The Rust workflow accepts PDF, PNG and JPEG files up to 9 MiB. Loader saves the original, retains
+observed rows and marks scanned documents for review. Unresolved numeric cells remain blank in the
+review form. Calculated values are labeled and the original row text is available for comparison.
+When Rust recognizes a new version of an existing document, Loader asks which version to keep active.
 
 On macOS arm64, `pnpm dev` uses the Rust CLI and assets installed at the default paths in the
 [OCR setup instructions](ocr/README.md). For PDF input, Loader looks for `pdfinfo` and `pdftoppm`
@@ -67,10 +67,10 @@ LOADER_OCR_ORT_LIBRARY=/opt/loader-ocr/libonnxruntime.dylib
 ```
 
 Use a binary and ONNX Runtime library built for the server's OS and architecture. The bundled
-asset setup currently targets macOS arm64. Production installations without Rust paths configured
-use the existing PDF extractor. To require Rust for PDFs, set `LOADER_PDF_OCR=rust`; to revert
-PDF imports to the existing extractor, set `LOADER_PDF_OCR=legacy`. PNG and JPEG always require
-the Rust installation. If Rust is selected and fails to run, Loader reports an OCR error.
+asset setup currently targets macOS arm64. When OCR is enabled, production installations without
+Rust paths configured use the existing PDF extractor. `LOADER_PDF_OCR=rust` selects Rust for PDFs,
+and `LOADER_PDF_OCR=legacy` selects the existing extractor. PNG and JPEG require Rust. If Rust fails
+to run, Loader reports an OCR error.
 
 ## Browser E2E
 
@@ -86,9 +86,13 @@ mapping records. Run it without other users changing the same local records conc
 
 ## Docker production deployment
 
-Docker runs only the application. PostgreSQL remains an external dependency and is never created by
-Compose. The container port is published on host `127.0.0.1` so a reverse proxy can provide the
+Docker runs the application and the receipt check service. PostgreSQL remains an external dependency
+and is never created by Compose. The container port is published on host `127.0.0.1` so a reverse proxy can provide the
 public HTTPS endpoint.
+
+The `receipt-check` service checks provisional publication issues once a day at 09:00 Europe/Kyiv.
+It catches up on the same day after a restart and records the date in PostgreSQL when the attempt
+finishes. The `prod-logs` target includes the receipt check results.
 
 1. Create the runtime environment file and replace every placeholder with production values:
 
@@ -102,6 +106,11 @@ public HTTPS endpoint.
    use `127.0.0.1` or `localhost`: from inside the container those addresses refer to the container
    itself. Include any required TLS option (for example, `sslmode=require`) in both connection URLs.
    Do not commit `.env.docker`.
+
+   The runtime role needs `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on
+   `pdf_loader.expected_publication_issues`, plus `SELECT` and `INSERT` on
+   `pdf_loader.publication_receipt_check_runs`. Use the existing default privileges for tables
+   created by the migration role or grant these privileges after migration.
 
 2. Deploy with Make (the command updates the current Git branch with `git pull --ff-only`, applies
    migrations, then builds, starts, and health-checks the application):

@@ -6,7 +6,7 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       className={cn(
-        "rounded-[32px] border border-[color:var(--line)] bg-[color:var(--panel)] shadow-[var(--shadow)] backdrop-blur-[22px]",
+        "min-w-0 rounded-[32px] border border-[color:var(--line)] bg-[color:var(--panel)] shadow-[var(--shadow)] backdrop-blur-[22px]",
         className,
       )}
       {...props}

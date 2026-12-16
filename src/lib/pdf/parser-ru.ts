@@ -2,6 +2,7 @@ import { validateDocumentDate } from "@/lib/documents/date";
 import { needsInvoiceReview } from "@/lib/pdf/integrity";
 import { normalizeDashNull, normalizeMoney, normalizeSpaces } from "@/lib/pdf/shared";
 import type { ParsedLineItem, ParsedPublicationIssue, ParsedVatInvoice } from "@/lib/pdf/types";
+import { readRuTransferRows } from "./ru-transfer-rows";
 
 const RU_MONTHS: Record<string, string> = {
   января: "01",
@@ -44,7 +45,7 @@ const extractTaxIdAndKpp = (
   entity: "продавца" | "покупателя",
 ): { taxId: string; kpp: string | null } => {
   const match = text.match(
-    new RegExp(`ИНН\\/КПП\\s+${entity}\\s+(\\d{10}|\\d{12})(?:\\/(\\d{9}))?`, "iu"),
+    new RegExp(`ИНН\\/КП{2,3}\\s+${entity}\\s*:?\\s+(\\d{10}|\\d{12})(?:\\/(\\d{9}))?`, "iu"),
   );
 
   if (!match?.[1]) {
@@ -406,20 +407,26 @@ export const parseVatInvoiceRuV1 = (rawText: string): ParsedVatInvoice => {
     throw new Error("Field not found: documentType/documentNumber/documentDate");
   }
 
-  const headerMatch = text.match(
+  const regularHeader = text.match(
     /(Счет-фактура)\s*№\s*([0-9a-zа-яё./-]+)\s+от\s+(\d{1,2}\s+[а-яё]+\s+\d{4}\s+г\.)/iu,
   );
+  const transferHeader =
+    /^\s*(Счет-фактура)\s*№\s*([0-9a-zа-яё./-]+)\s+[оo]т\s+(\d{1,2}\.\d{1,2}\.\d{4})\s+\(1\)/imu.exec(
+      text,
+    );
+  const transfer = transferHeader ? readRuTransferRows(text) : null;
+  const headerMatch = transfer ? transferHeader : regularHeader;
 
   if (!headerMatch?.[1] || !headerMatch[2] || !headerMatch[3]) {
     throw new Error("Field not found: documentType/documentNumber/documentDate");
   }
 
-  const supplier = captureNamedBlock(text, "Продавец", "Адрес", "supplier.name");
-  const recipient = captureNamedBlock(text, "Покупатель", "Адрес", "recipient.name");
+  const supplier = captureNamedBlock(text, "Продавец:?", "Адрес", "supplier.name");
+  const recipient = captureNamedBlock(text, "Покупатель:?", "Адрес", "recipient.name");
   const supplierIds = extractTaxIdAndKpp(text, "продавца");
   const recipientIds = extractTaxIdAndKpp(text, "покупателя");
-  const totals = parseRuDocumentTotals(text);
-  const lineItems = parseRuLineItems(text);
+  const totals = transfer ?? parseRuDocumentTotals(text);
+  const lineItems = transfer?.lineItems ?? parseRuLineItems(text);
 
   return {
     documentType: normalizeSpaces(headerMatch[1]),

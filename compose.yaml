@@ -29,6 +29,16 @@ services:
       DATABASE_URL: "${MIGRATION_DATABASE_URL:?MIGRATION_DATABASE_URL must be set in the Docker environment file}"
     restart: "no"
 
+  receipt-check:
+    build:
+      context: .
+      target: receipt-check
+    env_file:
+      - ${DOCKER_ENV_FILE:-.env.docker}
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+
   seed:
     profiles: ["seed"]
     build:

@@ -19,12 +19,15 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile
 
-FROM deps AS builder
+FROM deps AS source
 
 COPY . .
 
 # Prisma Client generation needs a datasource URL but does not connect to it.
 RUN DATABASE_URL="postgresql://docker:docker@localhost:5432/docker" pnpm prisma generate
+
+FROM source AS builder
+
 # Some server modules validate the connection string while Next collects route metadata.
 RUN DATABASE_URL="postgresql://docker:docker@localhost:5432/docker" pnpm build
 
@@ -38,6 +41,14 @@ CMD ["pnpm", "prisma", "migrate", "deploy"]
 FROM builder AS seed
 
 CMD ["pnpm", "prisma", "db", "seed"]
+
+FROM source AS receipt-check
+
+ENV NODE_ENV="production"
+
+USER node
+
+CMD ["node", "--import", "tsx", "scripts/check-publication-receipts.ts"]
 
 FROM base AS runner
 

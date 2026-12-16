@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
       findMany: vi.fn(),
     },
     specialDocumentExternalMatch: { deleteMany: vi.fn() },
+    expectedPublicationIssue: { deleteMany: vi.fn() },
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: mocks.transaction } }));

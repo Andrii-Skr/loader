@@ -1,12 +1,19 @@
 import { PDFDocument } from "pdf-lib";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
+  ocrEnabled: false,
   extract: vi.fn(),
+  extractVisible: vi.fn().mockResolvedValue(null),
   rust: vi.fn(),
   RustOcrError: class extends Error {
     constructor(readonly code: "unsupportedFile" | "ocrUnavailable" | "ocrFailed") {
       super(code);
     }
+  },
+}));
+vi.mock("./ocr-config", () => ({
+  get invoiceOcrEnabled() {
+    return state.ocrEnabled;
   },
 }));
 vi.mock("./extract-pdf-text", () => ({
@@ -20,6 +27,7 @@ vi.mock("./extract-pdf-text", () => ({
   },
   extractPdfPageDetails: async (bytes: Uint8Array) =>
     (await state.extract(bytes)).map((text: string) => ({ text })),
+  extractVisiblePdfPages: state.extractVisible,
 }));
 vi.mock("./rust-ocr", () => ({ recognizeRustOcr: state.rust, RustOcrError: state.RustOcrError }));
 import { countRuPaymentInvoices } from "./invoice-ru";
@@ -205,7 +213,13 @@ it("retries OCR after an extraction failure rather than caching the error", asyn
 });
 
 describe("default invoice upload extraction", () => {
-  afterEach(() => vi.unstubAllEnvs());
+  beforeEach(() => {
+    state.ocrEnabled = true;
+  });
+  afterEach(() => {
+    state.ocrEnabled = false;
+    vi.unstubAllEnvs();
+  });
 
   async function pdfFile(title: string, pageCount: number) {
     const pdf = await PDFDocument.create({ updateMetadata: false });
@@ -289,6 +303,19 @@ describe("default invoice upload extraction", () => {
     expect(state.rust).toHaveBeenCalledTimes(1);
   });
 
+  it("uses a reconciled visible-text invoice without running OCR", async () => {
+    vi.stubEnv("LOADER_PDF_OCR", "rust");
+    const file = await pdfFile("visible-payment", 1);
+    const text = completeInvoice(9003, 150);
+    state.extractVisible.mockResolvedValueOnce([{ text }]);
+    state.rust.mockClear();
+
+    await expect(prepareInvoiceFiles(file)).resolves.toEqual([
+      { file, extractedText: text, ocrEngine: "text" },
+    ]);
+    expect(state.rust).not.toHaveBeenCalled();
+  });
+
   it("reports Rust failure and retries the same bytes without legacy fallback", async () => {
     vi.stubEnv("LOADER_PDF_OCR", undefined);
     const file = await pdfFile("rust-default-failure", 1);
@@ -327,6 +354,25 @@ describe("default invoice upload extraction", () => {
     expect(state.rust).toHaveBeenCalledTimes(2);
     expect(state.extract).toHaveBeenCalledTimes(1);
   });
+});
+
+it("rejects scans and raster files while importing PDFs only from their text layer", async () => {
+  const pdf = await PDFDocument.create({ updateMetadata: false });
+  pdf.setTitle("ocr disabled");
+  pdf.addPage();
+  const file = new File([new Uint8Array(await pdf.save())], "document.pdf");
+  const photo = new File([new Uint8Array([0xff, 0xd8, 0xff, 0x77])], "document.jpg");
+  state.extractVisible.mockResolvedValueOnce(null).mockResolvedValueOnce([{ text: first }]);
+  state.rust.mockClear();
+  state.extract.mockClear();
+
+  await expect(prepareInvoiceFiles(photo)).rejects.toMatchObject({ code: "pdfHasNoTextLayer" });
+  await expect(prepareInvoiceFiles(file)).rejects.toMatchObject({ code: "pdfHasNoTextLayer" });
+  await expect(prepareInvoiceFiles(file)).resolves.toEqual([
+    { file, extractedText: first, ocrEngine: "text" },
+  ]);
+  expect(state.rust).not.toHaveBeenCalled();
+  expect(state.extract).not.toHaveBeenCalled();
 });
 
 const completeInvoice = (number: number, amount: number) => `Счет № ${number} от 1 мая 2031 г.

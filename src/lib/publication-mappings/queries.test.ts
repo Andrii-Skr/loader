@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const prismaMocks = vi.hoisted(() => ({
+  expectedPublicationIssueFindMany: vi.fn(),
   publicationIssueFindMany: vi.fn(),
   publicationIssueFindUnique: vi.fn(),
   specialDocumentExternalMatchFindMany: vi.fn(),
@@ -12,6 +13,7 @@ const getExactCandidateCountsMock = vi.hoisted(() => vi.fn(async () => new Map()
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    expectedPublicationIssue: { findMany: prismaMocks.expectedPublicationIssueFindMany },
     publicationIssue: {
       findMany: prismaMocks.publicationIssueFindMany,
       findUnique: prismaMocks.publicationIssueFindUnique,
@@ -37,6 +39,8 @@ import {
 
 describe("getPublicationIssueRegistry", () => {
   beforeEach(() => {
+    prismaMocks.expectedPublicationIssueFindMany.mockReset();
+    prismaMocks.expectedPublicationIssueFindMany.mockResolvedValue([]);
     prismaMocks.publicationIssueFindMany.mockReset();
     prismaMocks.publicationIssueFindMany.mockResolvedValue([]);
     prismaMocks.publicationIssueFindUnique.mockReset();
@@ -62,6 +66,49 @@ describe("getPublicationIssueRegistry", () => {
               document: { isCurrent: true },
             },
           },
+        },
+      }),
+    );
+  });
+
+  it("shows saved expectations in the global registry and links to an active conflict", async () => {
+    prismaMocks.publicationIssueFindMany.mockResolvedValue([
+      {
+        id: 11,
+        _count: { lineItems: 2 },
+        publication: { id: 3, displayName: "Філворди", mappings: [] },
+        issueNumber: { id: 4, rawValue: "11", canonicalValue: "11-26" },
+        lineItems: [],
+      },
+    ]);
+    const waiting = {
+      externalEditionId: 1,
+      externalEditionName: "Філворди",
+      expectedIssueNumber: "11-26 (спецвипуск)",
+    };
+    const candidates = [{ externalIssueId: 27, externalIssueNumber: "11-26 (звичайний)" }];
+    prismaMocks.expectedPublicationIssueFindMany.mockResolvedValue([
+      {
+        ...waiting,
+        receiptCandidates: [],
+        specialDocument: { publicationIssueId: 11, documentId: 40 },
+      },
+      {
+        ...waiting,
+        receiptCandidates: candidates,
+        specialDocument: { publicationIssueId: 11, documentId: 41 },
+      },
+    ]);
+
+    await expect(getPublicationIssueRegistry("unmatched")).resolves.toEqual([
+      expect.objectContaining({
+        expectedIssue: { ...waiting, receiptCandidates: candidates, reviewDocumentId: 41 },
+      }),
+    ]);
+    expect(prismaMocks.expectedPublicationIssueFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          specialDocument: { document: { isCurrent: true }, publicationIssueId: { in: [11] } },
         },
       }),
     );
